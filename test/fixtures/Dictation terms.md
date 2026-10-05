@@ -8,8 +8,8 @@ aliases:
 
 # People
 
-- Maren
-* Dariush Mehrjui
+- Quillmate
+* Ilka Brannmoor
 + Anaïs
 
 ## Places

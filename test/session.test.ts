@@ -89,10 +89,10 @@ function setup(
 	const session = new DictationSession({
 		recorders: mediaRecorderFactory(() => mic.env),
 		transcriber: tx.t,
-		terms: opts.terms ?? (() => ["Maren", "Vecso"]),
+		terms: opts.terms ?? (() => ["Quillmate", "Vecso"]),
 		polisher: opts.polisher ?? { polish: () => Promise.reject(new Error("Polish is off in this test")) },
 		polishLevel: () => opts.polish ?? "off",
-		polishTerms: () => ["Maren", "Vecso", "Vexo"],
+		polishTerms: () => ["Quillmate", "Vecso", "Vexo"],
 		links: opts.links ?? (() => false),
 		linkPhrases: opts.phrases ?? (() => []),
 		capMs: CAP,
@@ -121,7 +121,7 @@ describe("the sheet's session, through every way out", () => {
 		expect(s.time.running()).toBe(0);
 		expect(s.tx.calls).toHaveLength(1);
 		expect(s.tx.calls[0].mimeType).toBe("audio/webm;codecs=opus");
-		expect(s.tx.calls[0].terms).toEqual(["Maren", "Vecso"]);
+		expect(s.tx.calls[0].terms).toEqual(["Quillmate", "Vecso"]);
 		expect(s.session.phase).toEqual({ kind: "cleaning", durationMs: 22_000, terms: 2 });
 
 		s.tx.calls[0].resolve({ text: "Walked the ridge.", biased: true });
@@ -302,7 +302,7 @@ describe("the terms are read when the take is sent", () => {
 	});
 
 	it("the first take's cleaning sheet is drawn with that take's count, and so is every take after (issue #1)", async () => {
-		let note = ["Maren", "Vecso", "Ridge"];
+		let note = ["Quillmate", "Vecso", "Ridge"];
 		const s = setup({ terms: async () => note });
 		const counts: Array<number | null> = [];
 		s.session.onChange((p) => p.kind === "cleaning" && counts.push(p.terms));
@@ -314,7 +314,7 @@ describe("the terms are read when the take is sent", () => {
 		s.tx.calls[0].resolve({ text: "One.", biased: true });
 		await flush();
 
-		note = ["Maren"];
+		note = ["Quillmate"];
 		counts.length = 0;
 		await s.session.retake();
 		s.time.advance(5_000);
@@ -540,7 +540,7 @@ describe("Polish, between cleaning and ready", () => {
 		const s = await toPolishing("light");
 		expect(s.session.phase).toEqual({ kind: "polishing", durationMs: 10_000, level: "light" });
 		expect(s.pol.calls).toHaveLength(1);
-		expect(s.pol.calls[0]).toMatchObject({ text: "tell vekso hello", level: "light", terms: ["Maren", "Vecso", "Vexo"] });
+		expect(s.pol.calls[0]).toMatchObject({ text: "tell vekso hello", level: "light", terms: ["Quillmate", "Vecso", "Vexo"] });
 		s.pol.calls[0].resolve("Tell Vexo hello.");
 		await s.stopping;
 		expect(s.session.phase).toMatchObject({ kind: "ready", text: "Tell Vexo hello.", biased: true, polish: { level: "light", ran: true } });
@@ -703,7 +703,7 @@ describe("Links, applied last", () => {
 		await flush();
 		s.tx.calls[1].resolve({ text: "tell vekso hello", biased: true });
 		await stopping;
-		expect(s.session.phase).toMatchObject({ text: "tell vekso [[Hello]]" });
+		expect(s.session.phase).toMatchObject({ text: "tell vekso [[Hello|hello]]" });
 		expect(s.reads()).toBe(2);
 	});
 });
