@@ -5,6 +5,7 @@
 // between states redraws the open sheet, so a change of height animates as
 // it does in the app.
 
+import { Phrase, linkText } from "../../src/links";
 import { DictateModal } from "../../src/modal";
 import type { Phase, SessionDeps } from "../../src/session";
 import { App, Modal, TFile } from "./obsidian-stub";
@@ -12,14 +13,23 @@ import { App, Modal, TFile } from "./obsidian-stub";
 const CAP_MS = 5 * 60_000;
 const NOTE = "Trail notes — the one-customer question";
 
-const SHORT = "Call Maren back about the trial before Friday.";
+const SHORT = "Call the clinic back about the trial before Friday.";
 const LONG =
-	"Walked the ridge loop before the call with Maren. What I keep coming back to is the one-customer question. " +
+	"Walked the ridge loop before the onboarding call. What I keep coming back to is the one-customer question. " +
 	"Above the tarn the fog lifted all at once, and the valley looked like a postcard.\n\n" +
 	"Second thing: the onboarding call. Every raised bed needs leaf mulch before the first frost. " +
 	"The rosemary by the fence outgrew its pot, and the sage should move closer to the steps. " +
 	"If the answers to those fit on one page, that page is the sales deck.\n\n" +
 	"Last: book the dentist, and check whether the cabin is free the second weekend of November.";
+
+/** A link phrases note: one target with an alias, and the rest as plain names. */
+const PHRASES: Phrase[] = [
+	{ target: "Ridge loop", aliases: [] },
+	{ target: "Quillmate", aliases: [] },
+	{ target: "Onboarding calls", aliases: ["onboarding call"] },
+	{ target: "Sales deck", aliases: [] },
+	{ target: "One-customer question", aliases: [] },
+];
 
 interface State {
 	name: string;
@@ -46,6 +56,8 @@ const STATES: State[] = [
 	{ name: "Cleaning, Polish off", phase: { kind: "cleaning", durationMs: 42_000, terms: 12 }, polishOff: true },
 	{ name: "Polishing", phase: { kind: "polishing", durationMs: 42_000, level: "light" } },
 	{ name: "Ready, long", phase: ready(LONG) },
+	{ name: "Ready, links on", phase: ready(linkText(LONG, PHRASES), { polish: { text: LONG, level: "light", ran: true }, links: true }) },
+	{ name: "Ready, links off", phase: ready(LONG, { links: false }) },
 	{ name: "Ready, short", phase: ready(SHORT) },
 	{ name: "Ready, not polished", phase: ready(SHORT, { polish: { text: SHORT, level: "light", ran: false, why: "Gemini took too long" } }) },
 	{ name: "Ready, note gone", phase: ready(SHORT, { targetGone: true }) },
@@ -139,6 +151,13 @@ class Frame {
 		for (const name of ACTIONS) {
 			inside.session[name] = (arg?: string) => log(`Pressed: session.${name}(${arg ?? ""})`);
 		}
+		// The link toggle works here as in the app: the same words drawn again, with or without links.
+		inside.session.setLinks = (on: boolean) => {
+			const p = this.state?.phase;
+			if (p?.kind !== "ready") return;
+			log(`Pressed: session.setLinks(${on})`);
+			inside.render({ ...p, links: on, text: on ? linkText(p.polish.text, PHRASES) : p.polish.text });
+		};
 		return modal;
 	}
 }
