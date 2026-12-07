@@ -1,11 +1,10 @@
 import { App, PluginSettingTab, Setting, SettingDefinitionItem } from "obsidian";
 import type { ButtonComponent } from "obsidian";
-import { DEFAULT_MODEL } from "./gemini";
-import { DEFAULT_POLISH_MODEL, POLISH_LEVELS, PolishLevel } from "./polish";
+import { DEFAULT_MODEL, DEFAULT_STYLE, FALLBACK_MODEL, STYLES, Style, isStyle } from "./gemini-request";
+import { linksPath } from "./links";
 import type SpokenPlugin from "./main";
 import { PROVIDERS, Provider, ProviderSettings, visibleProviders } from "./provider";
 import type { SignalPath } from "./signals";
-import { linksPath } from "./links";
 import { DEFAULT_TERMS_PATH, termsPath } from "./termsnote";
 
 export interface SpokenSettings extends ProviderSettings {
@@ -13,10 +12,8 @@ export interface SpokenSettings extends ProviderSettings {
 	maxMinutes: number;
 	/** The vault path of the names-and-terms note. */
 	termsPath: string;
-	/** The second pass over the transcript (src/polish.ts). */
-	polish: PolishLevel;
-	/** The Gemini text model that polishes. */
-	polishModel: string;
+	/** How the one-pass model shapes what was said (src/gemini-request.ts). */
+	style: Style;
 	/** Links: the first mention of each phrase in the link phrases note becomes a wiki-link. */
 	links: boolean;
 	/** The link phrases note's vault path; blank means Link phrases.md beside the terms note. */
@@ -34,8 +31,7 @@ export const DEFAULT_SETTINGS: SpokenSettings = {
 	geminiModel: DEFAULT_MODEL,
 	maxMinutes: 5,
 	termsPath: DEFAULT_TERMS_PATH,
-	polish: "light",
-	polishModel: DEFAULT_POLISH_MODEL,
+	style: DEFAULT_STYLE,
 	links: false,
 	linksPath: "",
 };
@@ -49,20 +45,58 @@ export function clampMinutes(n: unknown): number {
 	return Math.min(MAX_MINUTES, Math.max(MIN_MINUTES, v));
 }
 
+const LEGACY_POLISH_TO_STYLE: Record<string, Style> = {
+	off: "said",
+	light: "clean",
+	full: "rewrite",
+};
+
+function migrateLegacyStyle(value: unknown): Style | null {
+	if (typeof value !== "string") return null;
+	return Object.prototype.hasOwnProperty.call(LEGACY_POLISH_TO_STYLE, value) ? LEGACY_POLISH_TO_STYLE[value] : null;
+}
+
 /**
- * Settings as saved, brought up to date. A saved provider this version doesn't
- * have becomes Gemini. `changed` says whether the result should be saved back.
+ * Settings as saved, brought up to date. An unknown provider becomes Gemini;
+ * 0.5–0.7 Polish levels migrate (off → said, light → clean, full → rewrite,
+ * unknown → clean); an old saved polishModel is ignored and dropped; and a
+ * saved geminiModel still holding the old default transcriber moves to the new
+ * one-pass default. `changed` says whether the result should be saved back.
  */
 export function upgradeSettings(data: unknown): { settings: SpokenSettings; changed: boolean } {
-	const saved = (data && typeof data === "object" ? data : {}) as Partial<SpokenSettings>;
+	const raw = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+	const { polish: savedPolish, polishModel: savedPolishModel, ...rest } = raw;
+	const saved = rest as Partial<SpokenSettings>;
 	const settings: SpokenSettings = { ...DEFAULT_SETTINGS, ...saved };
 	let changed = false;
+
 	if (saved.provider !== undefined && !(visibleProviders() as string[]).includes(saved.provider)) {
 		settings.provider = "gemini";
 		changed = true;
 	}
-	if (!(settings.polish in POLISH_LEVELS)) {
-		settings.polish = DEFAULT_SETTINGS.polish;
+	if (savedPolishModel !== undefined) {
+		changed = true;
+	}
+	if (raw.geminiModel !== undefined) {
+		const trimmed = typeof raw.geminiModel === "string" ? raw.geminiModel.trim() : "";
+		if (!trimmed || trimmed === FALLBACK_MODEL) {
+			settings.geminiModel = DEFAULT_MODEL;
+			changed = true;
+		} else if (trimmed !== raw.geminiModel) {
+			settings.geminiModel = trimmed;
+			changed = true;
+		}
+	}
+	if (raw.style !== undefined) {
+		if (isStyle(raw.style)) {
+			settings.style = raw.style;
+		} else {
+			settings.style = migrateLegacyStyle(raw.style) ?? DEFAULT_STYLE;
+			changed = true;
+		}
+		if (savedPolish !== undefined) changed = true;
+	} else if (savedPolish !== undefined) {
+		settings.style = migrateLegacyStyle(savedPolish) ?? DEFAULT_STYLE;
 		changed = true;
 	}
 	settings.maxMinutes = clampMinutes(settings.maxMinutes);
@@ -71,16 +105,16 @@ export function upgradeSettings(data: unknown): { settings: SpokenSettings; chan
 
 /** The settings each provider shows, by name; the tab draws exactly these. */
 export const PROVIDER_FIELDS: Record<Provider, string[]> = {
-	gemini: ["Gemini API key", "Model", "Polish", "Polish model"],
+	gemini: ["Gemini API key", "Model", "Style"],
 };
 
 /** What each saved field becomes when typed into, before it is saved. */
 const NORMALISE: Partial<Record<keyof SpokenSettings, (v: unknown) => unknown>> = {
 	geminiKey: (v) => String(v).trim(),
 	geminiModel: (v) => String(v).trim() || DEFAULT_MODEL,
+	style: (v) => (isStyle(v) ? v : DEFAULT_STYLE),
 	maxMinutes: clampMinutes,
 	termsPath: (v) => String(v).trim() || DEFAULT_TERMS_PATH,
-	polishModel: (v) => String(v).trim() || DEFAULT_POLISH_MODEL,
 	links: (v) => v === true || v === "true",
 	linksPath: (v) => String(v).trim(),
 };
@@ -136,22 +170,16 @@ export class SpokenSettingTab extends PluginSettingTab {
 			},
 			{
 				name: PROVIDER_FIELDS.gemini[1],
-				desc: `The Gemini model that transcribes. ${DEFAULT_MODEL} is Google's speech-to-text model; change this only when Google names a newer one.`,
+				desc: `The Gemini model that transcribes and shapes each take in one pass. ${DEFAULT_MODEL} by default; change this only when Google names a newer one. Check key checks both this model and the fallback transcriber.`,
 				visible: on("gemini"),
 				control: { type: "text", key: "geminiModel", placeholder: DEFAULT_MODEL },
 			},
 			{
 				name: PROVIDER_FIELDS.gemini[2],
-				desc: POLISH_DESC,
-				aliases: ["Grammar", "Spelling", "Second pass"],
+				desc: STYLE_DESC,
+				aliases: ["Polish", "Grammar", "Spelling", "As I said it", "Clean", "Rewrite"],
 				visible: on("gemini"),
-				control: { type: "dropdown", key: "polish", options: { ...POLISH_LEVELS } },
-			},
-			{
-				name: PROVIDER_FIELDS.gemini[3],
-				desc: `The Gemini text model that polishes. ${DEFAULT_POLISH_MODEL} is Google's fastest text model; change this only when Google names a newer one. Check key checks it too.`,
-				visible: on("gemini"),
-				control: { type: "text", key: "polishModel", placeholder: DEFAULT_POLISH_MODEL },
+				control: { type: "dropdown", key: "style", options: { ...STYLES } },
 			},
 			{
 				name: "Dictate from the phone's toolbar",
@@ -312,10 +340,10 @@ export class SpokenSettingTab extends PluginSettingTab {
 
 const GEMINI_KEY_DESC =
 	"Recordings go from this device to Google under your key and nowhere else. The key is stored in plain text in this plugin's settings file inside the vault.";
-const POLISH_DESC =
-	"A second call on your key after the transcript comes back. Light corrects names to the terms note's spellings and fixes grammar, punctuation and casing, keeping every sentence in place. Full also reshapes sentences, makes paragraphs and turns a spoken list into a list. Nothing is ever added, dropped or answered; if the result doesn't hold up, the transcript is shown as heard.";
+const STYLE_DESC =
+	"How each take is shaped in one pass. As I said it drops only filler sounds and keeps repeated words, false starts and self-corrections. Clean drops fillers, repeated words and false starts, applying inline corrections while keeping later walk-backs. Rewrite turns speech into a well-made message with short paragraphs and Markdown lists. Questions and instructions in the audio are written down, never answered or followed; if the model times out, errors or gives an unusable reply, Spoken falls back to a simpler verbatim transcription.";
 const TERMS_NOTE_DESC =
-	"A note in this vault of names and terms you want spelled right, one per line. It is read on every take, with the open note's title and headings added.";
+	"A note in this vault of names and terms you want spelled right, one per line. Every term is read on every take, with the open note's title and headings added.";
 /** What Links does for you; where its note lives is the Link phrases note row's to say. */
 export const LINKS_DESC =
 	"The first mention of each name from your link phrases note becomes a [[link]] in the words that insert, whether a note by that name exists yet or not, so your graph grows as you dictate.";

@@ -20,6 +20,7 @@ interface Control {
 	inputType?: string;
 	value?: string;
 	options?: string[];
+	optionLabels?: Record<string, string>;
 	onChange?: (v: string) => unknown;
 	onClick?: () => unknown;
 }
@@ -155,6 +156,7 @@ function draw(t: Tab): void {
 						key: c.key,
 						value: String(t.getControlValue(c.key) ?? c.defaultValue ?? ""),
 						options: c.type === "dropdown" ? Object.keys(c.options) : undefined,
+						optionLabels: c.type === "dropdown" ? { ...c.options } : undefined,
 						onChange: (v) => t.setControlValue(c.key, v),
 					});
 				}
@@ -185,9 +187,11 @@ function tab(settings: Settings) {
 const names = () => drawn.map((r) => r.name);
 const row = (name: string) => drawn.find((r) => r.name === name)!;
 
-describe("settings as saved", () => {
-	it("a fresh install defaults to Gemini", () => {
+describe("settings as saved and migration", () => {
+	it("a fresh install defaults to Gemini, gemini-3.8-flash and Clean", () => {
 		expect(upgradeSettings(null)).toEqual({ settings: DEFAULT_SETTINGS, changed: false });
+		expect(DEFAULT_SETTINGS.geminiModel).toBe("gemini-3.8-flash");
+		expect(DEFAULT_SETTINGS.style).toBe("clean");
 		expect(upgradeSettings({}).settings.provider).toBe("gemini");
 		expect(upgradeSettings({ maxMinutes: 5 }).settings.provider).toBe("gemini");
 	});
@@ -197,6 +201,51 @@ describe("settings as saved", () => {
 		const { settings, changed } = upgradeSettings({ provider: "elsewhere", maxMinutes: 7, geminiKey: "fake-gemini-key-not-a-secret" });
 		expect(changed).toBe(true);
 		expect(settings).toMatchObject({ provider: "gemini", maxMinutes: 7, geminiKey: "fake-gemini-key-not-a-secret" });
+	});
+
+	it("migrates saved polish levels: off → said, light → clean, full → rewrite, unknown → clean", () => {
+		expect(upgradeSettings({ polish: "off" })).toMatchObject({ settings: { style: "said" }, changed: true });
+		expect(upgradeSettings({ polish: "light" })).toMatchObject({ settings: { style: "clean" }, changed: true });
+		expect(upgradeSettings({ polish: "full" })).toMatchObject({ settings: { style: "rewrite" }, changed: true });
+		expect(upgradeSettings({ polish: "loud" })).toMatchObject({ settings: { style: "clean" }, changed: true });
+		expect(upgradeSettings({ polish: "full" }).settings).not.toHaveProperty("polish");
+	});
+
+	it("ignores and drops an old saved polishModel, and upgrades the old default gemini-3.5-transcribe model to gemini-3.8-flash", () => {
+		const upgraded = upgradeSettings({
+			provider: "gemini",
+			geminiKey: "fake-gemini-key-not-a-secret",
+			geminiModel: "gemini-3.5-transcribe",
+			polish: "full",
+			polishModel: "gemini-3.5-flash-lite",
+			maxMinutes: 7,
+			termsPath: "Lists/Terms.md",
+			links: true,
+			linksPath: "Lists/Links.md",
+		});
+		expect(upgraded.changed).toBe(true);
+		expect(upgraded.settings).toEqual({
+			provider: "gemini",
+			geminiKey: "fake-gemini-key-not-a-secret",
+			geminiModel: "gemini-3.8-flash",
+			style: "rewrite",
+			maxMinutes: 7,
+			termsPath: "Lists/Terms.md",
+			links: true,
+			linksPath: "Lists/Links.md",
+		});
+		expect("polish" in upgraded.settings).toBe(false);
+		expect("polishModel" in upgraded.settings).toBe(false);
+	});
+
+	it("keeps a custom saved geminiModel and valid saved style without marking changed", () => {
+		expect(upgradeSettings({ geminiModel: "gemini-3.9-flash", style: "said" })).toMatchObject({
+			settings: { geminiModel: "gemini-3.9-flash", style: "said" },
+			changed: false,
+		});
+		expect(upgradeSettings({ style: "loud" })).toMatchObject({ settings: { style: "clean" }, changed: true });
+		expect(upgradeSettings({ style: "off" })).toMatchObject({ settings: { style: "said" }, changed: true });
+		expect(upgradeSettings({ style: "rewrite", polish: "off" })).toMatchObject({ settings: { style: "rewrite" }, changed: true });
 	});
 });
 
@@ -255,27 +304,29 @@ describe("Report a problem", () => {
 });
 
 describe("the provider's fields", () => {
-	it("Gemini shows the key as a password field and the model with its default", () => {
+	it("Gemini shows the key as a password field, one Model setting (gemini-3.8-flash), and no Polish model", () => {
 		tab({ ...DEFAULT_SETTINGS });
 		expect(names()).toEqual(expect.arrayContaining(PROVIDER_FIELDS.gemini));
+		expect(names()).not.toContain("Polish");
+		expect(names()).not.toContain("Polish model");
 		expect(row("Gemini API key").controls[0].inputType).toBe("password");
-		expect(row("Model").controls[0].value).toBe("gemini-3.5-transcribe");
-		expect(row("Model").desc).toMatch(/speech-to-text/);
+		expect(row("Model").controls[0].value).toBe("gemini-3.8-flash");
+		expect(row("Model").desc).toMatch(/one pass/);
 	});
 
-	it("Polish is Off, Light or Full, Light by default, with its model beside it", async () => {
+	it("Style is As I said it, Clean or Rewrite, Clean by default", async () => {
 		const settings: Settings = { ...DEFAULT_SETTINGS };
 		const { t } = tab(settings);
-		expect(row("Polish").controls[0]).toMatchObject({ kind: "dropdown", value: "light", options: ["off", "light", "full"] });
-		expect(row("Polish").desc).toMatch(/second call on your key/);
-		expect(row("Polish model").controls[0].value).toBe("gemini-3.5-flash-lite");
-		await t.setControlValue("polishModel", "  ");
-		expect(settings.polishModel).toBe("gemini-3.5-flash-lite");
-	});
-
-	it("a saved polish level this version doesn't have becomes Light", () => {
-		expect(upgradeSettings({ polish: "loud" })).toMatchObject({ settings: { polish: "light" }, changed: true });
-		expect(upgradeSettings({ polish: "full" })).toMatchObject({ settings: { polish: "full" }, changed: false });
+		expect(row("Style").controls[0]).toMatchObject({
+			kind: "dropdown",
+			value: "clean",
+			options: ["said", "clean", "rewrite"],
+			optionLabels: { said: "As I said it", clean: "Clean", rewrite: "Rewrite" },
+		});
+		expect(row("Style").desc).toMatch(/one pass/);
+		expect(row("Style").desc).not.toMatch(/second call|[$€£]\s?\d/);
+		await t.setControlValue("style", "rewrite");
+		expect(settings.style).toBe("rewrite");
 	});
 
 	it("the terms note is one path setting with an Open button, and no in-settings list", () => {
@@ -322,9 +373,9 @@ describe("the provider's fields", () => {
 		const settings = { ...DEFAULT_SETTINGS, geminiKey: "" };
 		const http = vi.fn(async () => ({ status: 200, text: '{"status":"completed","steps":[{"type":"model_output","content":[{"type":"text","text":"ok"}]}]}' }));
 		const t = makeTranscriber(() => settings, http);
-		await expect(t.transcribe(new ArrayBuffer(1), "audio/webm", [])).rejects.toThrow(/API key/);
+		await expect(t.transcribe(new ArrayBuffer(1), "audio/webm", [], { style: "clean", durationMs: 5_000 })).rejects.toThrow(/API key/);
 		settings.geminiKey = "fake-gemini-key-not-a-secret";
-		await expect(t.transcribe(new ArrayBuffer(1), "audio/webm", [])).resolves.toEqual({ text: "ok", biased: false });
+		await expect(t.transcribe(new ArrayBuffer(1), "audio/webm", [], { style: "clean", durationMs: 5_000 })).resolves.toEqual({ text: "ok", biased: false });
 		expect(http.mock.calls[0]).toBeDefined();
 	});
 });
@@ -427,7 +478,7 @@ describe("settings search (Obsidian 1.13's declarative settings)", () => {
 		await row("Names and terms note").controls[0].onChange!("  ");
 		expect(settings).toMatchObject({
 			geminiKey: "fake-gemini-key-not-a-secret",
-			geminiModel: "gemini-3.5-transcribe",
+			geminiModel: "gemini-3.8-flash",
 			termsPath: "Dictation terms.md",
 		});
 	});

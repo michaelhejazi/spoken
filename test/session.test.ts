@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { PolishError, PolishLevel, Polisher, WHY_SKIPPED } from "../src/polish";
+import type { Style } from "../src/gemini-request";
 import type { Phrase } from "../src/links";
 import { mediaRecorderFactory } from "../src/recorder";
 import { CANNOT_RECORD, Clock, DictationSession, Phase, TICK_MS } from "../src/session";
 import { HAPTICS, Signals } from "../src/signals";
-import { Transcriber, TranscribeError, Transcript } from "../src/transcriber";
+import { TranscribeError, TranscribeOptions, Transcriber, Transcript } from "../src/transcriber";
 import { ScreenWake } from "../src/wakelock";
 import { fakeMic } from "./fake-media";
 import { fakeWake } from "./fake-wake";
@@ -41,10 +41,17 @@ function fakeClock() {
 
 /** A transcriber whose answers the test hands out. */
 function fakeTranscriber() {
-	const calls: Array<{ audio: ArrayBuffer; mimeType: string; terms: string[]; resolve: (t: Transcript) => void; reject: (e: unknown) => void }> = [];
+	const calls: Array<{
+		audio: ArrayBuffer;
+		mimeType: string;
+		terms: string[];
+		options: TranscribeOptions;
+		resolve: (t: Transcript) => void;
+		reject: (e: unknown) => void;
+	}> = [];
 	const t: Transcriber = {
-		transcribe: (audio, mimeType, terms) =>
-			new Promise<Transcript>((resolve, reject) => calls.push({ audio, mimeType, terms, resolve, reject })),
+		transcribe: (audio, mimeType, terms, options) =>
+			new Promise<Transcript>((resolve, reject) => calls.push({ audio, mimeType, terms, options, resolve, reject })),
 	};
 	return { t, calls };
 }
@@ -73,9 +80,7 @@ function setup(
 		mediaRecorder?: boolean;
 		vibrate?: "works" | "missing" | "refuses";
 		terms?: () => string[] | Promise<string[]>;
-		/** Off unless a test is about Polish, so the paths before it read as they always have. */
-		polish?: PolishLevel;
-		polisher?: Polisher;
+		style?: () => Style;
 		/** The Links setting; off unless a test is about links. */
 		links?: () => boolean;
 		phrases?: () => Phrase[] | Promise<Phrase[]>;
@@ -90,9 +95,7 @@ function setup(
 		recorders: mediaRecorderFactory(() => mic.env),
 		transcriber: tx.t,
 		terms: opts.terms ?? (() => ["Quillmate", "Vecso"]),
-		polisher: opts.polisher ?? { polish: () => Promise.reject(new Error("Polish is off in this test")) },
-		polishLevel: () => opts.polish ?? "off",
-		polishTerms: () => ["Quillmate", "Vecso", "Vexo"],
+		style: opts.style ?? (() => "clean"),
 		links: opts.links ?? (() => false),
 		linkPhrases: opts.phrases ?? (() => []),
 		capMs: CAP,
@@ -106,7 +109,7 @@ function setup(
 }
 
 describe("the sheet's session, through every way out", () => {
-	it("Stop → cleaning → ready → Insert: the microphone is released at Stop", async () => {
+	it("Stop → cleaning → ready → Insert: one pass, microphone released at Stop", async () => {
 		const s = setup();
 		await s.session.record();
 		expect(s.session.phase.kind).toBe("recording");
@@ -115,29 +118,52 @@ describe("the sheet's session, through every way out", () => {
 		expect(s.session.phase).toEqual({ kind: "recording", elapsedMs: 22_000, warning: false });
 
 		const stopping = s.session.stop();
-		expect(s.session.phase).toEqual({ kind: "cleaning", durationMs: 22_000, terms: null });
+		expect(s.session.phase).toEqual({ kind: "cleaning", durationMs: 22_000, terms: null, style: "clean" });
 		await flush();
 		expect(s.mic.released()).toBe(true);
 		expect(s.time.running()).toBe(0);
 		expect(s.tx.calls).toHaveLength(1);
 		expect(s.tx.calls[0].mimeType).toBe("audio/webm;codecs=opus");
 		expect(s.tx.calls[0].terms).toEqual(["Quillmate", "Vecso"]);
-		expect(s.session.phase).toEqual({ kind: "cleaning", durationMs: 22_000, terms: 2 });
+		expect(s.tx.calls[0].options).toEqual({ style: "clean", durationMs: 22_000 });
+		expect(s.session.phase).toEqual({ kind: "cleaning", durationMs: 22_000, terms: 2, style: "clean" });
 
 		s.tx.calls[0].resolve({ text: "Walked the ridge.", biased: true });
 		await stopping;
 		expect(s.session.phase).toEqual({
 			kind: "ready",
 			text: "Walked the ridge.",
+			plain: "Walked the ridge.",
 			biased: true,
 			durationMs: 22_000,
 			targetGone: false,
-			polish: { text: "Walked the ridge.", level: "off", ran: true },
+			style: "clean",
 		});
+		expect(s.phases.filter((k, i) => k !== s.phases[i - 1])).toEqual(["starting", "recording", "cleaning", "ready"]);
 
 		s.session.close(); // Insert closes the sheet once the words are in.
 		expect(s.session.phase.kind).toBe("closed");
 		expect(s.mic.released()).toBe(true);
+	});
+
+	it("surfaces fallback reason on ready when the transcriber fell back to verbatim", async () => {
+		const s = setup();
+		await s.session.record();
+		s.time.advance(10_000);
+		const stopping = s.session.stop();
+		await flush();
+		s.tx.calls[0].resolve({ text: "walked the ridge", biased: true, fallback: "Gemini took too long." });
+		await stopping;
+		expect(s.session.phase).toEqual({
+			kind: "ready",
+			text: "walked the ridge",
+			plain: "walked the ridge",
+			biased: true,
+			durationMs: 10_000,
+			targetGone: false,
+			style: "clean",
+			fallback: "Gemini took too long.",
+		});
 	});
 
 	it("Cancel while recording releases the microphone and sends nothing", async () => {
@@ -202,7 +228,7 @@ describe("the sheet's session, through every way out", () => {
 		s.time.advance(TICK_MS);
 		expect(s.session.phase).toMatchObject({ kind: "recording", warning: true });
 		s.time.advance(30_000);
-		expect(s.session.phase).toEqual({ kind: "cleaning", durationMs: CAP, terms: null });
+		expect(s.session.phase).toEqual({ kind: "cleaning", durationMs: CAP, terms: null, style: "clean" });
 		await flush();
 		expect(s.mic.released()).toBe(true);
 		expect(s.tx.calls).toHaveLength(1);
@@ -283,6 +309,115 @@ describe("the sheet's session, through every way out", () => {
 		expect(s.session.phase).toEqual({ kind: "unsupported", message: CANNOT_RECORD });
 		expect(s.mic.tracks).toHaveLength(0);
 		s.session.close();
+		expect(s.session.phase.kind).toBe("closed");
+	});
+});
+
+describe("switching style on the Ready sheet re-sends the kept recording", () => {
+	it("shows cleaning and re-sends the exact same audio buffer in the chosen style without re-recording", async () => {
+		let note = ["Quillmate", "Vexo"];
+		const s = setup({ terms: () => note, style: () => "clean" });
+		await s.session.record();
+		s.time.advance(14_000);
+		const stopping = s.session.stop();
+		await flush();
+		s.tx.calls[0].resolve({ text: "Tell Vexo hello.", biased: true });
+		await stopping;
+		expect(s.session.phase).toMatchObject({ kind: "ready", style: "clean", text: "Tell Vexo hello." });
+
+		note = ["Quillmate", "Vexo", "Ilka"];
+		const again = s.session.restyle("rewrite");
+		expect(s.session.phase).toEqual({ kind: "cleaning", durationMs: 14_000, terms: null, style: "rewrite" });
+		await flush();
+		expect(s.session.phase).toEqual({ kind: "cleaning", durationMs: 14_000, terms: 3, style: "rewrite" });
+		expect(s.tx.calls).toHaveLength(2);
+		expect(s.tx.calls[1].audio).toBe(s.tx.calls[0].audio);
+		expect(s.tx.calls[1].mimeType).toBe(s.tx.calls[0].mimeType);
+		expect(s.tx.calls[1].terms).toEqual(["Quillmate", "Vexo", "Ilka"]);
+		expect(s.tx.calls[1].options).toEqual({ style: "rewrite", durationMs: 14_000 });
+		expect(s.mic.recorders).toHaveLength(1);
+
+		s.tx.calls[1].resolve({ text: "Please tell Vexo hello.", biased: true });
+		await again;
+		expect(s.session.phase).toMatchObject({ kind: "ready", style: "rewrite", text: "Please tell Vexo hello." });
+
+		const said = s.session.restyle("said");
+		await flush();
+		expect(s.tx.calls[2].audio).toBe(s.tx.calls[0].audio);
+		expect(s.tx.calls[2].options).toEqual({ style: "said", durationMs: 14_000 });
+		s.tx.calls[2].resolve({ text: "tell Vexo, yeah, tell Vexo hello.", biased: true });
+		await said;
+		expect(s.session.phase).toMatchObject({ kind: "ready", style: "said", text: "tell Vexo, yeah, tell Vexo hello." });
+	});
+
+	it("after a fallback, choosing a style (even the original one) re-sends the kept recording and clears fallback on success", async () => {
+		const s = setup({ style: () => "clean" });
+		await s.session.record();
+		s.time.advance(10_000);
+		const stopping = s.session.stop();
+		await flush();
+		s.tx.calls[0].resolve({ text: "tell vekso hello", biased: true, fallback: "Gemini took too long." });
+		await stopping;
+		expect(s.session.phase).toMatchObject({ kind: "ready", style: "clean", fallback: "Gemini took too long." });
+
+		const again = s.session.restyle("clean");
+		await flush();
+		expect(s.tx.calls[1].audio).toBe(s.tx.calls[0].audio);
+		s.tx.calls[1].resolve({ text: "Tell Vexo hello.", biased: true });
+		await again;
+		expect(s.session.phase).toMatchObject({ kind: "ready", style: "clean", text: "Tell Vexo hello." });
+		expect(s.session.phase).not.toHaveProperty("fallback");
+	});
+
+	it("if re-styling fails, Try again resends the same audio in that chosen style", async () => {
+		const s = setup({ style: () => "clean" });
+		await s.session.record();
+		s.time.advance(10_000);
+		const stopping = s.session.stop();
+		await flush();
+		s.tx.calls[0].resolve({ text: "First.", biased: true });
+		await stopping;
+
+		const again = s.session.restyle("rewrite");
+		await flush();
+		s.tx.calls[1].reject(new TranscribeError("Google couldn't be reached. The recording is still here.", 0));
+		await again;
+		expect(s.session.phase).toMatchObject({ kind: "failed", takeKept: true });
+
+		const retrying = s.session.retry();
+		await flush();
+		expect(s.tx.calls[2].audio).toBe(s.tx.calls[0].audio);
+		expect(s.tx.calls[2].options.style).toBe("rewrite");
+		s.tx.calls[2].resolve({ text: "Rewritten.", biased: true });
+		await retrying;
+		expect(s.session.phase).toMatchObject({ kind: "ready", style: "rewrite", text: "Rewritten." });
+	});
+
+	it("the kept recording is dropped on close (Insert or Discard): nothing is left to re-send", async () => {
+		const s = setup();
+		await s.session.record();
+		const stopping = s.session.stop();
+		await flush();
+		s.tx.calls[0].resolve({ text: "Tell Vexo hello.", biased: true });
+		await stopping;
+		s.session.close();
+		await s.session.restyle("rewrite");
+		expect(s.tx.calls).toHaveLength(1);
+		expect(s.session.phase.kind).toBe("closed");
+	});
+
+	it("Cancel while re-styling closes and ignores the late answer", async () => {
+		const s = setup();
+		await s.session.record();
+		const stopping = s.session.stop();
+		await flush();
+		s.tx.calls[0].resolve({ text: "Tell Vexo hello.", biased: true });
+		await stopping;
+		const again = s.session.restyle("rewrite");
+		await flush();
+		s.session.close();
+		s.tx.calls[1].resolve({ text: "Late rewrite.", biased: true });
+		await again;
 		expect(s.session.phase.kind).toBe("closed");
 	});
 });
@@ -514,111 +649,12 @@ describe("one haptic language: three moments and no others", () => {
 	});
 });
 
-/** A polisher whose answers the test hands out. */
-function fakePolisher() {
-	const calls: Array<{ text: string; level: string; terms: string[]; resolve: (t: string) => void; reject: (e: unknown) => void }> = [];
-	const p: Polisher = {
-		polish: (text, level, terms) => new Promise<string>((resolve, reject) => calls.push({ text, level, terms, resolve, reject })),
-	};
-	return { p, calls };
-}
-
-describe("Polish, between cleaning and ready", () => {
-	async function toPolishing(level: PolishLevel = "light") {
-		const pol = fakePolisher();
-		const s = setup({ polish: level, polisher: pol.p });
-		await s.session.record();
-		s.time.advance(10_000);
-		const stopping = s.session.stop();
-		await flush();
-		s.tx.calls[0].resolve({ text: "tell vekso hello", biased: true });
-		await flush();
-		return { ...s, pol, stopping };
-	}
-
-	it("Stop → cleaning → polishing → ready, with the whole terms list and the level that ran", async () => {
-		const s = await toPolishing("light");
-		expect(s.session.phase).toEqual({ kind: "polishing", durationMs: 10_000, level: "light" });
-		expect(s.pol.calls).toHaveLength(1);
-		expect(s.pol.calls[0]).toMatchObject({ text: "tell vekso hello", level: "light", terms: ["Quillmate", "Vecso", "Vexo"] });
-		s.pol.calls[0].resolve("Tell Vexo hello.");
-		await s.stopping;
-		expect(s.session.phase).toMatchObject({ kind: "ready", text: "Tell Vexo hello.", biased: true, polish: { level: "light", ran: true } });
-		expect(s.phases.filter((k, i) => k !== s.phases[i - 1])).toEqual(["starting", "recording", "cleaning", "polishing", "ready"]);
-	});
-
-	it("a polish error is never a failed take: the transcript is ready, with why", async () => {
-		const s = await toPolishing("full");
-		s.pol.calls[0].reject(new PolishError("Gemini took too long"));
-		await s.stopping;
-		expect(s.session.phase).toMatchObject({
-			kind: "ready",
-			text: "tell vekso hello",
-			polish: { level: "full", ran: false, why: "Gemini took too long" },
-		});
-	});
-
-	it("Skip while polishing shows the transcript at once, and the late answer is ignored", async () => {
-		const s = await toPolishing("light");
-		s.session.skipPolish();
-		expect(s.session.phase).toMatchObject({ kind: "ready", text: "tell vekso hello", polish: { ran: false, why: WHY_SKIPPED } });
-		s.pol.calls[0].resolve("Tell Vexo hello.");
-		await s.stopping;
-		expect(s.session.phase).toMatchObject({ kind: "ready", text: "tell vekso hello" });
-	});
-
-	it("another level re-polishes the kept transcript: no re-recording, no re-transcribing", async () => {
-		const s = await toPolishing("light");
-		s.pol.calls[0].resolve("Tell Vexo hello.");
-		await s.stopping;
-		const again = s.session.repolish("full");
-		expect(s.session.phase).toEqual({ kind: "polishing", durationMs: 10_000, level: "full" });
-		await flush();
-		expect(s.pol.calls[1]).toMatchObject({ text: "tell vekso hello", level: "full" });
-		s.pol.calls[1].resolve("Tell Vexo hello!");
-		await again;
-		expect(s.session.phase).toMatchObject({ kind: "ready", text: "Tell Vexo hello!", polish: { level: "full", ran: true } });
-		await s.session.repolish("off");
-		expect(s.session.phase).toMatchObject({ kind: "ready", text: "tell vekso hello", polish: { level: "off", ran: true } });
-		expect(s.tx.calls).toHaveLength(1);
-		expect(s.mic.recorders).toHaveLength(1);
-	});
-
-	it("Off goes straight from cleaning to ready and calls nothing", async () => {
-		const s = await toPolishing("off");
-		await s.stopping;
-		expect(s.pol.calls).toHaveLength(0);
-		expect(s.phases).not.toContain("polishing");
-		expect(s.session.phase).toMatchObject({ kind: "ready", polish: { level: "off", ran: true } });
-	});
-
-	it("the kept transcript goes at Discard: nothing is left to re-polish", async () => {
-		const s = await toPolishing("light");
-		s.pol.calls[0].resolve("Tell Vexo hello.");
-		await s.stopping;
-		s.session.close();
-		await s.session.repolish("full");
-		expect(s.pol.calls).toHaveLength(1);
-		expect(s.session.phase.kind).toBe("closed");
-	});
-
-	it("Cancel while polishing closes, and the late answer is ignored", async () => {
-		const s = await toPolishing("light");
-		s.session.close();
-		s.pol.calls[0].resolve("Tell Vexo hello.");
-		await s.stopping;
-		expect(s.session.phase.kind).toBe("closed");
-	});
-});
-
-describe("Links, applied last", () => {
-	async function toReady(opts: { links?: boolean; phrases?: () => Phrase[] | Promise<Phrase[]>; polish?: PolishLevel } = {}) {
-		const pol = fakePolisher();
+describe("Links, applied last over either path", () => {
+	async function startTake(opts: { links?: boolean; phrases?: () => Phrase[] | Promise<Phrase[]>; style?: Style } = {}) {
 		let reads = 0;
 		const phrases = opts.phrases ?? (() => [{ target: "Vexo", aliases: ["vekso"] }]);
 		const s = setup({
-			polish: opts.polish ?? "light",
-			polisher: pol.p,
+			style: () => opts.style ?? "clean",
 			links: () => opts.links ?? true,
 			phrases: () => (reads++, phrases()),
 		});
@@ -626,24 +662,40 @@ describe("Links, applied last", () => {
 		s.time.advance(10_000);
 		const stopping = s.session.stop();
 		await flush();
-		s.tx.calls[0].resolve({ text: "tell vekso hello", biased: true });
-		await flush();
-		return { ...s, pol, stopping, reads: () => reads };
+		return { ...s, stopping, reads: () => reads };
 	}
 
-	it("with Links on, the polished words are linked, and the toggle is lit", async () => {
-		const s = await toReady();
-		s.pol.calls[0].resolve("Tell Vexo hello.");
+	it("with Links on, one-pass words are linked and the toggle is lit", async () => {
+		const s = await startTake();
+		s.tx.calls[0].resolve({ text: "Tell Vexo hello.", biased: true });
 		await s.stopping;
-		expect(s.session.phase).toMatchObject({ kind: "ready", text: "Tell [[Vexo]] hello.", links: true, polish: { text: "Tell Vexo hello." } });
+		expect(s.session.phase).toMatchObject({ kind: "ready", text: "Tell [[Vexo]] hello.", plain: "Tell Vexo hello.", links: true });
 		expect(s.reads()).toBe(1);
 	});
 
-	it("with Links off, the note is never read and the sheet has no toggle", async () => {
-		const s = await toReady({ links: false });
-		s.pol.calls[0].resolve("Tell Vexo hello.");
+	it("with Links on, fallback verbatim words are linked too, and toggle still works", async () => {
+		const s = await startTake();
+		s.tx.calls[0].resolve({ text: "tell vekso hello", biased: true, fallback: "Gemini took too long." });
 		await s.stopping;
-		expect(s.session.phase).toMatchObject({ kind: "ready", text: "Tell Vexo hello." });
+		expect(s.session.phase).toMatchObject({
+			kind: "ready",
+			text: "tell [[Vexo|vekso]] hello",
+			plain: "tell vekso hello",
+			fallback: "Gemini took too long.",
+			links: true,
+		});
+		s.session.setLinks(false);
+		expect(s.session.phase).toMatchObject({ text: "tell vekso hello", links: false, fallback: "Gemini took too long." });
+		s.session.setLinks(true);
+		expect(s.session.phase).toMatchObject({ text: "tell [[Vexo|vekso]] hello", links: true });
+		expect(s.tx.calls).toHaveLength(1);
+	});
+
+	it("with Links off, the note is never read and the sheet has no toggle", async () => {
+		const s = await startTake({ links: false });
+		s.tx.calls[0].resolve({ text: "Tell Vexo hello.", biased: true });
+		await s.stopping;
+		expect(s.session.phase).toMatchObject({ kind: "ready", text: "Tell Vexo hello.", plain: "Tell Vexo hello." });
 		expect(s.session.phase).not.toHaveProperty("links");
 		expect(s.reads()).toBe(0);
 		s.session.setLinks(true);
@@ -651,53 +703,53 @@ describe("Links, applied last", () => {
 	});
 
 	it("the toggle redraws the same words with or without links, calling nothing", async () => {
-		const s = await toReady();
-		s.pol.calls[0].resolve("Tell Vexo hello.");
+		const s = await startTake();
+		s.tx.calls[0].resolve({ text: "Tell Vexo hello.", biased: true });
 		await s.stopping;
 		s.session.setLinks(false);
 		expect(s.session.phase).toMatchObject({ kind: "ready", text: "Tell Vexo hello.", links: false });
 		s.session.setLinks(true);
 		expect(s.session.phase).toMatchObject({ kind: "ready", text: "Tell [[Vexo]] hello.", links: true });
 		expect(s.tx.calls).toHaveLength(1);
-		expect(s.pol.calls).toHaveLength(1);
 		expect(s.reads()).toBe(1);
 	});
 
-	it("a re-polish is linked afresh, and the toggle keeps its place", async () => {
-		const s = await toReady();
-		s.pol.calls[0].resolve("Tell Vexo hello.");
+	it("a style switch re-links the new words and keeps the link toggle's state", async () => {
+		const s = await startTake();
+		s.tx.calls[0].resolve({ text: "Tell Vexo hello.", biased: true });
 		await s.stopping;
-		await s.session.repolish("off");
-		expect(s.session.phase).toMatchObject({ text: "tell [[Vexo|vekso]] hello", links: true, polish: { level: "off" } });
-		s.session.setLinks(false);
-		const again = s.session.repolish("full");
-		await flush();
-		s.pol.calls[1].resolve("Tell Vexo hello!");
-		await again;
-		expect(s.session.phase).toMatchObject({ text: "Tell Vexo hello!", links: false });
-	});
 
-	it("Polish off: the transcript as heard is linked", async () => {
-		const s = await toReady({ polish: "off" });
-		await s.stopping;
-		expect(s.session.phase).toMatchObject({ kind: "ready", text: "tell [[Vexo|vekso]] hello", links: true });
+		const said = s.session.restyle("said");
+		await flush();
+		s.tx.calls[1].resolve({ text: "tell vekso hello", biased: true });
+		await said;
+		expect(s.session.phase).toMatchObject({ text: "tell [[Vexo|vekso]] hello", links: true, style: "said" });
+
+		s.session.setLinks(false);
+		const rewrite = s.session.restyle("rewrite");
+		await flush();
+		s.tx.calls[2].resolve({ text: "Tell Vexo hello!", biased: true });
+		await rewrite;
+		expect(s.session.phase).toMatchObject({ text: "Tell Vexo hello!", links: false, style: "rewrite" });
+		expect(s.reads()).toBe(1);
 	});
 
 	it("a note that can't be read means no links, never a failed take", async () => {
-		const s = await toReady({ phrases: () => Promise.reject(new Error("gone")) });
-		s.pol.calls[0].resolve("Tell Vexo hello.");
+		const s = await startTake({ phrases: () => Promise.reject(new Error("gone")) });
+		s.tx.calls[0].resolve({ text: "Tell Vexo hello.", biased: true });
 		await s.stopping;
 		expect(s.session.phase).toMatchObject({ kind: "ready", text: "Tell Vexo hello.", links: true });
 	});
 
 	it("the note is read afresh for every take", async () => {
 		let note: Phrase[] = [{ target: "Vexo", aliases: [] }];
-		const s = await toReady({ polish: "off", phrases: () => note });
+		const s = await startTake({ phrases: () => note });
+		s.tx.calls[0].resolve({ text: "tell vekso hello", biased: true });
 		await s.stopping;
 		expect(s.session.phase).toMatchObject({ text: "tell vekso hello" });
+
 		note = [{ target: "Hello", aliases: [] }];
-		const retaking = s.session.retake();
-		await retaking;
+		await s.session.retake();
 		s.time.advance(5_000);
 		const stopping = s.session.stop();
 		await flush();

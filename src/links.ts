@@ -1,7 +1,7 @@
 // Links: the names in a take that are nodes in the vault become wiki-links.
 // The list is a note of its own (the terms note holds spellings that should
 // never be linked), read fresh for every take. Code puts the links in, over
-// the final text, so no link is ever invented and Polish can be off. Imports
+// the final text, so no link is ever invented across either path. Imports
 // nothing from Obsidian; the plugin adds each note's own aliases.
 
 import { NoteStore, noteLines, notePath, splitCommas } from "./termsnote";

@@ -1,16 +1,17 @@
 import { Editor, MarkdownFileInfo, Notice, Platform, Plugin, TFile, apiVersion, normalizePath, parseFrontMatterAliases, requestUrl } from "obsidian";
 import { issueUrl, platformName } from "./feedback";
+import { FALLBACK_MODEL } from "./gemini-request";
 import { HttpClient } from "./http";
 import { CHECK_WAIT_MS, KeyCheck, MODELS_ENDPOINT, checkGeminiKey } from "./keycheck";
 import { LINKS_NOTE_HEADER, Phrase, linksPath, readLinksNote, withNoteAliases } from "./links";
 import { DictateModal } from "./modal";
-import { PROVIDERS, makePolisher, makeTranscriber } from "./provider";
+import { PROVIDERS, makeTranscriber } from "./provider";
 import { mediaRecorderFactory } from "./recorder";
 import { realClock } from "./session";
-import { Signals, browserSignalEnv } from "./signals";
 import { DEFAULT_SETTINGS, SpokenSettingTab, SpokenSettings, clampMinutes, upgradeSettings } from "./settings";
+import { Signals, browserSignalEnv } from "./signals";
 import { NoteStore, ensureTermsNote, moveOldTerms, readTermsNote, termsPath } from "./termsnote";
-import { allTerms, buildTerms } from "./vocabulary";
+import { allTerms } from "./vocabulary";
 import { ScreenWake, browserWakeEnv } from "./wakelock";
 
 export default class SpokenPlugin extends Plugin {
@@ -71,9 +72,7 @@ export default class SpokenPlugin extends Plugin {
 				recorders: mediaRecorderFactory(),
 				transcriber: makeTranscriber(() => this.settings, http),
 				terms,
-				polisher: makePolisher(() => this.settings, http),
-				polishLevel: () => this.settings.polish,
-				polishTerms: () => this.polishTermsFor(file),
+				style: () => this.settings.style,
 				links: () => this.settings.links,
 				linkPhrases: () => this.phrasesFor(file),
 				capMs: clampMinutes(this.settings.maxMinutes) * 60_000,
@@ -91,9 +90,9 @@ export default class SpokenPlugin extends Plugin {
 	/** Obsidian's requestUrl, so no browser CORS applies on phone or desktop. */
 	private readonly http: HttpClient = (req) => requestUrl(req);
 
-	/** Settings → Check key: one request for the configured model's record, under the key. */
+	/** Settings → Check key: checks the configured one-pass model and the fallback transcriber, under the key. */
 	checkGeminiKey(): Promise<KeyCheck> {
-		return checkGeminiKey(this.settings.geminiKey, this.settings.geminiModel, this.http, CHECK_WAIT_MS, MODELS_ENDPOINT, this.settings.polishModel);
+		return checkGeminiKey(this.settings.geminiKey, this.settings.geminiModel, this.http, CHECK_WAIT_MS, MODELS_ENDPOINT, FALLBACK_MODEL);
 	}
 
 	/** Settings → Report a problem: a new issue with the four facts filled in, and nothing else. */
@@ -106,14 +105,8 @@ export default class SpokenPlugin extends Plugin {
 		});
 	}
 
-	/** Read fresh from the note on every take: the note's terms, then this note's title and headings. */
+	/** Read fresh from the note on every take: every term in the note, then this note's title and headings (uncapped). */
 	private async termsFor(file: TFile): Promise<string[]> {
-		const headings = this.app.metadataCache.getFileCache(file)?.headings?.map((h) => h.heading) ?? [];
-		return buildTerms(await readTermsNote(this.notes, this.termsPath()), file.basename, headings);
-	}
-
-	/** Every name and term for Polish, uncapped, read fresh like the take's. */
-	private async polishTermsFor(file: TFile): Promise<string[]> {
 		const headings = this.app.metadataCache.getFileCache(file)?.headings?.map((h) => h.heading) ?? [];
 		return allTerms(await readTermsNote(this.notes, this.termsPath()), file.basename, headings);
 	}

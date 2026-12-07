@@ -3,11 +3,11 @@
 // buttons here; nothing in this file touches the DOM or Obsidian, so every
 // path through it is tested without a device.
 
+import type { Style } from "./gemini-request";
 import { Phrase, linkText } from "./links";
-import { PolishLevel, Polished, Polisher, WHY_SKIPPED, polishTranscript } from "./polish";
 import { Recorder, RecorderCancelled, RecorderFactory, Recording, microphoneError } from "./recorder";
 import type { Moment } from "./signals";
-import { Transcriber, TranscribeError } from "./transcriber";
+import { TranscribeError, Transcriber } from "./transcriber";
 
 export const WARN_BEFORE_CAP_MS = 30_000;
 export const TICK_MS = 200;
@@ -18,15 +18,24 @@ export type Phase =
 	| { kind: "starting" }
 	| { kind: "recording"; elapsedMs: number; warning: boolean }
 	/** `terms` is how many names and terms go with this take: null until the note has been read. */
-	| { kind: "cleaning"; durationMs: number; terms: number | null }
-	/** The transcript is back; Polish is reading it at this level. */
-	| { kind: "polishing"; durationMs: number; level: Exclude<PolishLevel, "off"> }
+	| { kind: "cleaning"; durationMs: number; terms: number | null; style: Style }
 	/**
-	 * `polish` says which level ran, or that it didn't and why; its text is then the transcript as heard.
-	 * `text` is what shows and what inserts: Polish's text, with links when `links` is true. `links` is
-	 * absent when the Links setting was off as the take began.
+	 * `text` is what shows and inserts: `plain`, with links when `links` is true.
+	 * `style` is the style requested; when `fallback` is present, the simpler
+	 * verbatim transcriber answered instead and `fallback` gives the reason why.
+	 * `links` is absent when the Links setting was off as the take began.
 	 */
-	| { kind: "ready"; text: string; biased: boolean; durationMs: number; targetGone: boolean; polish: Polished; links?: boolean }
+	| {
+			kind: "ready";
+			text: string;
+			plain: string;
+			biased: boolean;
+			durationMs: number;
+			targetGone: boolean;
+			style: Style;
+			fallback?: string;
+			links?: boolean;
+	  }
 	/** Not cleaned. With the take kept, Try again resends it; without one, it records afresh. */
 	| { kind: "failed"; message: string; durationMs: number; takeKept: boolean }
 	| { kind: "closed" };
@@ -47,16 +56,13 @@ export const realClock: Clock = {
 export interface SessionDeps {
 	recorders: RecorderFactory;
 	transcriber: Transcriber;
-	/** Read when a take is sent, so the list reflects the note as it is then. */
+	/** Every name and term, uncapped, read when a take is sent so it reflects the note as it is then. */
 	terms: () => string[] | Promise<string[]>;
-	/** Polish: the second call, at the level the settings say when the take comes back. */
-	polisher: Polisher;
-	polishLevel: () => PolishLevel;
-	/** Every name and term, uncapped, read when Polish runs. */
-	polishTerms: () => string[] | Promise<string[]>;
+	/** The Style setting, read when a take is sent. */
+	style: () => Style;
 	/** The Links setting, read as each take begins. */
 	links: () => boolean;
-	/** The link phrases note, read when the transcript is back, if Links is on. */
+	/** The link phrases note, read when the words come back, if Links is on. */
 	linkPhrases: () => Phrase[] | Promise<Phrase[]>;
 	capMs: number;
 	clock: Clock;
@@ -72,13 +78,15 @@ export class DictationSession {
 	private stopTicking: (() => void) | null = null;
 	private startedAt = 0;
 	private warned = false;
+	/** Kept in memory for Try again and Ready-sheet style switches; dropped on Insert or Discard, never written anywhere. */
 	private take: Recording | null = null;
-	/** The transcript as heard: kept for re-polishing until Insert or Discard, never written anywhere. */
-	private raw: { text: string; biased: boolean } | null = null;
+	/** Set when the user explicitly picks another style on the Ready sheet; cleared on a fresh recording or close. */
+	private chosenStyle: Style | null = null;
 	private durationMs = 0;
 	/** Links for this take: null when the setting was off, else whether the toggle is lit. */
 	private linksOn: boolean | null = null;
 	private phrases: Phrase[] = [];
+	private phrasesRead = false;
 	/** Bumped on every way out of a phase, so late answers from an old one are ignored. */
 	private generation = 0;
 	private listeners: Array<(p: Phase) => void> = [];
@@ -103,11 +111,12 @@ export class DictationSession {
 		if (this._phase.kind === "closed") return;
 		this.letGo();
 		this.take = null;
-		this.raw = null;
+		this.chosenStyle = null;
 		this.durationMs = 0;
 		this.warned = false;
 		this.linksOn = this.deps.links() ? true : null;
 		this.phrases = [];
+		this.phrasesRead = false;
 		const gen = ++this.generation;
 
 		const recorder = this.deps.recorders();
@@ -141,14 +150,15 @@ export class DictationSession {
 		this.deps.signal("started");
 	}
 
-	/** Stop: the take goes to be cleaned. */
+	/** Stop: the take goes to be cleaned in one pass. */
 	async stop(): Promise<void> {
 		if (this._phase.kind !== "recording" || !this.recorder) return;
 		const recorder = this.recorder;
 		this.durationMs = this.elapsed();
 		this.stopClock();
+		const style = this.deps.style();
 		const gen = ++this.generation;
-		this.set({ kind: "cleaning", durationMs: this.durationMs, terms: null });
+		this.set({ kind: "cleaning", durationMs: this.durationMs, terms: null, style });
 		let take: Recording;
 		try {
 			take = await recorder.stop();
@@ -163,16 +173,17 @@ export class DictationSession {
 		if (this.recorder === recorder) this.recorder = null;
 		if (gen !== this.generation) return;
 		this.take = take;
-		await this.clean(gen);
+		await this.clean(gen, style);
 	}
 
 	/** Try again: resend the kept take, or record afresh if there is none. */
 	async retry(): Promise<void> {
 		if (this._phase.kind !== "failed") return;
 		if (!this.take) return this.record();
+		const style = this.chosenStyle ?? this.deps.style();
 		const gen = ++this.generation;
-		this.set({ kind: "cleaning", durationMs: this.durationMs, terms: null });
-		await this.clean(gen);
+		this.set({ kind: "cleaning", durationMs: this.durationMs, terms: null, style });
+		await this.clean(gen, style);
 	}
 
 	/** Retake: throw the words away and record again. */
@@ -180,19 +191,13 @@ export class DictationSession {
 		return this.record();
 	}
 
-	/** Polish this take again at another level, from the kept transcript: no re-recording, no re-transcribing. */
-	async repolish(level: PolishLevel): Promise<void> {
-		if (this._phase.kind !== "ready" || this._phase.targetGone || !this.raw) return;
+	/** Switch style on the Ready sheet: re-send the kept recording through the same one-pass path. */
+	async restyle(style: Style): Promise<void> {
+		if (this._phase.kind !== "ready" || this._phase.targetGone || !this.take) return;
+		this.chosenStyle = style;
 		const gen = ++this.generation;
-		await this.polish(gen, level);
-	}
-
-	/** Skip, while polishing: show the transcript as heard. */
-	skipPolish(): void {
-		if (this._phase.kind !== "polishing" || !this.raw) return;
-		const level = this._phase.level;
-		this.generation++;
-		this.ready({ text: this.raw.text, level, ran: false, why: WHY_SKIPPED });
+		this.set({ kind: "cleaning", durationMs: this.durationMs, terms: null, style });
+		await this.clean(gen, style);
 	}
 
 	/** The link toggle on the Ready sheet: the same words with or without links, no call made. */
@@ -200,7 +205,7 @@ export class DictationSession {
 		const p = this._phase;
 		if (p.kind !== "ready" || p.targetGone || this.linksOn === null) return;
 		this.linksOn = on;
-		this.set({ ...p, links: on, text: this.linked(p.polish.text) });
+		this.set({ ...p, links: on, text: this.linked(p.plain) });
 	}
 
 	/** Insert was pressed but the editor is no longer there: keep the words, offer Copy. */
@@ -214,59 +219,47 @@ export class DictationSession {
 		this.generation++;
 		this.letGo();
 		this.take = null;
-		this.raw = null;
+		this.chosenStyle = null;
 		this.set({ kind: "closed" });
 		this.listeners = [];
 	}
 
-	private async clean(gen: number): Promise<void> {
+	private async clean(gen: number, style: Style): Promise<void> {
 		const take = this.take;
 		if (!take) return;
 		try {
 			const terms = await this.deps.terms();
 			if (gen !== this.generation) return;
 			// Drawn again now the count is known, so the hint is this take's and not the last one's.
-			this.set({ kind: "cleaning", durationMs: this.durationMs, terms: terms.length });
-			const result = await this.deps.transcriber.transcribe(take.audio, take.mimeType, terms);
+			this.set({ kind: "cleaning", durationMs: this.durationMs, terms: terms.length, style });
+			const result = await this.deps.transcriber.transcribe(take.audio, take.mimeType, terms, {
+				style,
+				durationMs: this.durationMs,
+			});
 			if (gen !== this.generation) return;
-			this.raw = { text: result.text, biased: result.biased };
-			if (this.linksOn !== null) this.phrases = await this.readPhrases();
+			if (this.linksOn !== null && !this.phrasesRead) {
+				this.phrases = await this.readPhrases();
+				this.phrasesRead = true;
+			}
 			if (gen !== this.generation) return;
+			const links = this.linksOn === null ? {} : { links: this.linksOn };
+			const fallback = result.fallback === undefined ? {} : { fallback: result.fallback };
+			this.set({
+				kind: "ready",
+				text: this.linked(result.text),
+				plain: result.text,
+				biased: result.biased,
+				durationMs: this.durationMs,
+				targetGone: false,
+				style,
+				...fallback,
+				...links,
+			});
 		} catch (e) {
 			if (gen !== this.generation) return;
 			const message = e instanceof TranscribeError ? e.message : "The recording couldn't be cleaned.";
 			this.set({ kind: "failed", message, durationMs: this.durationMs, takeKept: true });
-			return;
 		}
-		await this.polish(gen, this.deps.polishLevel());
-	}
-
-	/** Polishes the kept transcript and shows the result. Polish never fails the take: at worst it shows the transcript. */
-	private async polish(gen: number, level: PolishLevel): Promise<void> {
-		const raw = this.raw;
-		if (!raw) return;
-		if (level === "off") {
-			this.ready({ text: raw.text, level, ran: true });
-			return;
-		}
-		this.set({ kind: "polishing", durationMs: this.durationMs, level });
-		let terms: string[] = [];
-		try {
-			terms = await this.deps.polishTerms();
-		} catch {
-			// Polish without the list rather than not at all.
-		}
-		if (gen !== this.generation) return;
-		const result = await polishTranscript(this.deps.polisher, raw.text, level, terms);
-		if (gen !== this.generation) return;
-		this.ready(result);
-	}
-
-	/** Links go in last, over whatever Polish gave back, so a re-polish is linked afresh. */
-	private ready(polish: Polished): void {
-		if (!this.raw) return;
-		const links = this.linksOn === null ? {} : { links: this.linksOn };
-		this.set({ kind: "ready", text: this.linked(polish.text), biased: this.raw.biased, durationMs: this.durationMs, targetGone: false, polish, ...links });
 	}
 
 	private linked(text: string): string {

@@ -32,10 +32,12 @@ vi.mock("obsidian", () => {
 		normalizePath: (p: string) => p,
 		parseFrontMatterAliases: (fm: { aliases?: string[] } | null) => fm?.aliases ?? null,
 		requestUrl: vi.fn(),
+		setIcon: vi.fn(),
+		setTooltip: vi.fn(),
 	};
 });
 
-const { TFile } = await import("obsidian");
+const { TFile, requestUrl } = await import("obsidian");
 const { default: SpokenPlugin } = await import("../src/main");
 const { DEFAULT_SETTINGS } = await import("../src/settings");
 const { LINKS_NOTE_HEADER } = await import("../src/links");
@@ -165,5 +167,35 @@ describe("the link phrases note", () => {
 		await plugin.openLinksNote();
 		expect(files["Lists/Link phrases.md"]).toBe(LINKS_NOTE_HEADER);
 		expect(await plugin.linksNoteExists()).toBe(true);
+	});
+});
+
+describe("one-pass plugin wiring", () => {
+	it("Check key checks both the configured model and the fallback transcriber", async () => {
+		const req = requestUrl as unknown as ReturnType<typeof vi.fn>;
+		req.mockReset();
+		req.mockResolvedValue({ status: 200, text: "{}" });
+		const plugin = new SpokenPlugin(app().a as never, {} as never);
+		plugin.settings = { ...DEFAULT_SETTINGS, geminiKey: "fake-gemini-key-not-a-secret" };
+		const check = await plugin.checkGeminiKey();
+		expect(check).toEqual({
+			outcome: "works",
+			sentence: "The key works, and the models gemini-3.8-flash and gemini-3.5-transcribe exist.",
+		});
+		expect(req.mock.calls.map((c) => (c[0] as { url: string }).url)).toEqual([
+			"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash",
+			"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe",
+		]);
+	});
+
+	it("termsFor reads every term from the terms note uncapped, plus title and headings", async () => {
+		const lines = Array.from({ length: 130 }, (_, i) => `Term ${i + 1}`).join("\n");
+		const { a } = app({ "Dictation terms.md": lines });
+		const metadataCache = { getFileCache: () => ({ headings: [{ heading: "Section A" }] }) };
+		const plugin = new SpokenPlugin({ ...a, metadataCache } as never, {} as never);
+		plugin.settings = { ...DEFAULT_SETTINGS };
+		const got = await (plugin as unknown as { termsFor(f: unknown): Promise<string[]> }).termsFor({ basename: "Trail notes" });
+		expect(got).toHaveLength(132);
+		expect(got.slice(-2)).toEqual(["Trail notes", "Section A"]);
 	});
 });

@@ -4,10 +4,10 @@ import {
 	CHECK_NO_KEY,
 	CHECK_REFUSED,
 	CHECK_UNREACHABLE,
-	checkGeminiKey,
-	checkUnknownModel,
 	checkBothWork,
-	checkUnknownPolishModel,
+	checkGeminiKey,
+	checkUnknownFallbackModel,
+	checkUnknownModel,
 	checkWorks,
 	keyCheckRequest,
 } from "../src/keycheck";
@@ -22,7 +22,7 @@ beforeAll(async () => {
 });
 afterAll(() => fake.close());
 
-const check = (key: string, model = "gemini-3.5-transcribe", at = base) => checkGeminiKey(key, model, fetchClient, 2_000, at);
+const check = (key: string, model = "gemini-3.8-flash", at = base) => checkGeminiKey(key, model, fetchClient, 2_000, at);
 
 /** An address where nothing listens: a port that was free a moment ago. */
 async function deadAddress(): Promise<string> {
@@ -38,12 +38,12 @@ describe("Check key", () => {
 		await check(fake.key);
 		const req = fake.requests.at(-1)!;
 		expect(req.method).toBe("GET");
-		expect(req.url).toBe("/v1beta/models/gemini-3.5-transcribe");
+		expect(req.url).toBe("/v1beta/models/gemini-3.8-flash");
 		expect(req.headers["x-goog-api-key"]).toBe(fake.key);
 		expect(req.url).not.toContain(fake.key);
 		expect(req.json).toBeNull();
-		expect(keyCheckRequest("k-not-a-secret", "models/gemini-3.5-transcribe")).toEqual({
-			url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe",
+		expect(keyCheckRequest("k-not-a-secret", "models/gemini-3.8-flash")).toEqual({
+			url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash",
 			method: "GET",
 			headers: { "x-goog-api-key": "k-not-a-secret" },
 			throw: false,
@@ -51,7 +51,7 @@ describe("Check key", () => {
 	});
 
 	it("the key works and the model exists", async () => {
-		expect(await check(fake.key)).toEqual({ outcome: "works", sentence: checkWorks("gemini-3.5-transcribe") });
+		expect(await check(fake.key)).toEqual({ outcome: "works", sentence: checkWorks("gemini-3.8-flash") });
 	});
 
 	it("the key is refused (Google's 400 API key not valid)", async () => {
@@ -67,7 +67,7 @@ describe("Check key", () => {
 	});
 
 	it("Google could not be reached", async () => {
-		expect(await check(fake.key, "gemini-3.5-transcribe", await deadAddress())).toEqual({
+		expect(await check(fake.key, "gemini-3.8-flash", await deadAddress())).toEqual({
 			outcome: "unreachable",
 			sentence: CHECK_UNREACHABLE,
 		});
@@ -81,33 +81,43 @@ describe("Check key", () => {
 
 	it("a blank model checks the default; any other error is Google's own sentence", async () => {
 		expect((await check(fake.key, "")).outcome).toBe("works");
+		expect(fake.requests.at(-1)!.url).toBe("/v1beta/models/gemini-3.8-flash");
 		fake.respondNext(429, { error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded." } });
 		expect(await check(fake.key)).toEqual({ outcome: "other", sentence: "Google answered: Quota exceeded." });
 	});
 });
 
-describe("Check key, with the polish model", () => {
-	const both = (key: string, model: string, polishModel: string) => checkGeminiKey(key, model, fetchClient, 2_000, base, polishModel);
+describe("Check key, with the fallback transcriber", () => {
+	const both = (key: string, model: string, fallbackModel: string) => checkGeminiKey(key, model, fetchClient, 2_000, base, fallbackModel);
 
 	it("checks both models in the one press, and says both exist", async () => {
 		const before = fake.requests.length;
-		expect(await both(fake.key, "gemini-3.5-transcribe", "gemini-3.5-flash-lite")).toEqual({
+		expect(await both(fake.key, "gemini-3.8-flash", "gemini-3.5-transcribe")).toEqual({
 			outcome: "works",
-			sentence: checkBothWork("gemini-3.5-transcribe", "gemini-3.5-flash-lite"),
+			sentence: checkBothWork("gemini-3.8-flash", "gemini-3.5-transcribe"),
 		});
-		expect(fake.requests.slice(before).map((r) => r.url)).toEqual(["/v1beta/models/gemini-3.5-transcribe", "/v1beta/models/gemini-3.5-flash-lite"]);
+		expect(fake.requests.slice(before).map((r) => r.url)).toEqual(["/v1beta/models/gemini-3.8-flash", "/v1beta/models/gemini-3.5-transcribe"]);
 	});
 
-	it("names the polish model when Google has no such model", async () => {
-		expect(await both(fake.key, "gemini-3.5-transcribe", "gemini-0-nonesuch")).toEqual({
+	it("names the fallback model when Google has no such model", async () => {
+		expect(await both(fake.key, "gemini-3.8-flash", "gemini-0-nonesuch")).toEqual({
 			outcome: "unknown model",
-			sentence: checkUnknownPolishModel("gemini-0-nonesuch"),
+			sentence: checkUnknownFallbackModel("gemini-0-nonesuch"),
 		});
 	});
 
-	it("a refused key is said once, without checking the polish model", async () => {
+	it("a refused key is said once, without checking the fallback model", async () => {
 		const before = fake.requests.length;
-		expect(await both("wrong-key-not-a-secret", "gemini-3.5-transcribe", "gemini-3.5-flash-lite")).toEqual({ outcome: "refused", sentence: CHECK_REFUSED });
+		expect(await both("wrong-key-not-a-secret", "gemini-3.8-flash", "gemini-3.5-transcribe")).toEqual({ outcome: "refused", sentence: CHECK_REFUSED });
+		expect(fake.requests.length).toBe(before + 1);
+	});
+
+	it("does not issue a duplicate request if both names are identical", async () => {
+		const before = fake.requests.length;
+		expect(await both(fake.key, "gemini-3.5-transcribe", "gemini-3.5-transcribe")).toEqual({
+			outcome: "works",
+			sentence: checkWorks("gemini-3.5-transcribe"),
+		});
 		expect(fake.requests.length).toBe(before + 1);
 	});
 });

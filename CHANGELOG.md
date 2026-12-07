@@ -7,6 +7,54 @@ GitHub release with `main.js`, `manifest.json` and `styles.css` attached.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-06
+
+### Changed
+
+- **One-pass transcription.** Each take is now a single `/v1beta/interactions`
+  call on `gemini-3.8-flash` (default thinking, `store: false`) with the audio,
+  the style's system instruction, and every name and term from the terms note
+  plus the open note's title and headings (no 100-term cap). There is no second
+  text call and no Polishing phase on the sheet.
+- **Three styles** replace Polish's Off / Light / Full: **As I said it**
+  (`said`), **Clean** (`clean`, default) and **Rewrite** (`rewrite`), keeping
+  later walk-backs and treating questions and instructions in the audio as text
+  to write down rather than messages to answer.
+- **Timeout ceiling and verbatim fallback.** If the one-pass call does not
+  answer within 6 s plus 12 s per minute of audio (capped at 300 s), errors, or
+  returns empty, a silence marker or an obvious assistant preface or refusal,
+  the same recording falls back to `gemini-3.5-transcribe` in `mode: "verbatim"`
+  (never `smart`) with up to 100 terms and `language_codes` from the device
+  language when it is a clean BCP-47 tag (retrying without vocabulary, then
+  without language, on Google 400s). The Ready sheet shows one quiet line
+  ("Used a simpler transcription.") with the reason on hover or long-press, and
+  fails only if both fail.
+- **Ready-sheet style switch.** The segmented control is now **As I said it ·
+  Clean · Rewrite**. Choosing another style shows the Cleaning state and
+  re-sends the kept recording through the same one-pass path; the recording is
+  still dropped on Insert or Discard and never written anywhere. Links continue
+  to be applied locally by Spoken over the final words from either path, with
+  the link toggle unchanged.
+- **Settings consolidated and migrated.** Model and Polish model become one
+  **Model** setting (`gemini-3.8-flash` by default; the fallback transcriber is
+  built in, not a setting). Polish becomes **Style**. Saved settings migrate on
+  load (`off` → As I said it, `light` → Clean, `full` → Rewrite, unknown →
+  Clean; old saved `polishModel` is ignored and dropped; an old default
+  `gemini-3.5-transcribe` in `geminiModel` upgrades to `gemini-3.8-flash`).
+  **Check key** checks both the configured model and the fallback transcriber.
+
+### Added
+
+- `src/gemini-request.ts`: zero-import pure module exporting `onePassBody`,
+  `stylePrompt`, `fallbackBody`, `guardReply`, `flashWaitMs`,
+  `cleanLanguageTag` and `outputText`, directly importable from Node 24 for
+  testing recordings against the exact request shapes.
+
+### Removed
+
+- The second-pass text Polish module (`src/polish.ts`), the **Polish model**
+  setting, `mode: "smart"` transcription, and the Polishing sheet state.
+
 ## [0.7.2] - 2026-10-05
 
 ### Changed
@@ -263,7 +311,8 @@ the repository's public history.
 - Retake, Discard and Try again; a failed take is kept with a sentence saying
   why.
 
-[Unreleased]: https://github.com/michaelhejazi/spoken/compare/0.7.2...HEAD
+[Unreleased]: https://github.com/michaelhejazi/spoken/compare/0.8.0...HEAD
+[0.8.0]: https://github.com/michaelhejazi/spoken/compare/0.7.2...0.8.0
 [0.7.2]: https://github.com/michaelhejazi/spoken/compare/0.7.1...0.7.2
 [0.7.1]: https://github.com/michaelhejazi/spoken/compare/0.7.0...0.7.1
 [0.7.0]: https://github.com/michaelhejazi/spoken/compare/0.6.0...0.7.0

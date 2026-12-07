@@ -5,13 +5,13 @@
 // Every state has the same frame: a handle, one header line (a status pill and
 // the note's name), one hero, then a footer of one primary button (or, while
 // waiting, the progress line in its place) and a row of text buttons. Starting,
-// Recording, Cleaning and Polishing share one compact height, so moving between
-// them moves nothing; Ready, Failed and Unsupported grow to what their content
-// needs, up to a cap, and the change of height animates.
+// Recording and Cleaning share one compact height, so moving between them moves
+// nothing; Ready, Failed and Unsupported grow to what their content needs, up
+// to a cap, and the change of height animates.
 
-import { App, Editor, MarkdownFileInfo, MarkdownView, Modal, Notice, TFile, setIcon } from "obsidian";
+import { App, Editor, MarkdownFileInfo, MarkdownView, Modal, Notice, TFile, setIcon, setTooltip } from "obsidian";
+import { STYLES, Style } from "./gemini-request";
 import { insertAtCursor } from "./insert";
-import { POLISH_LEVELS, PolishLevel, Polished } from "./polish";
 import { DictationSession, Phase, SessionDeps } from "./session";
 
 export interface Target {
@@ -20,12 +20,14 @@ export interface Target {
 	file: TFile;
 }
 
+export const SIMPLER_TRANSCRIPTION = "Used a simpler transcription.";
+
 const BARS = 48;
 
 type Pill = "recording" | "amber" | "quiet" | "busy" | "error";
 type Quiet = [text: string, fn: () => void, danger?: boolean];
 type Step = "done" | "running" | "todo";
-type Primary = [text: string, fn: () => void] | { steps: Step[] };
+type Primary = [text: string, fn: () => void] | { step: Step };
 
 /** The states whose content sets the sheet's height; the rest keep the compact one. */
 const GROWN: ReadonlySet<Phase["kind"]> = new Set(["ready", "failed", "unsupported"]);
@@ -35,7 +37,6 @@ const SIZING_MS = 200;
 export class DictateModal extends Modal {
 	private readonly session: DictationSession;
 	private readonly capMs: number;
-	private readonly polishLevel: () => PolishLevel;
 	private shownKind: string | null = null;
 	private shownWarning = false;
 	private clockEl: HTMLElement | null = null;
@@ -57,7 +58,6 @@ export class DictateModal extends Modal {
 		super(app);
 		this.session = new DictationSession(deps);
 		this.capMs = deps.capMs;
-		this.polishLevel = deps.polishLevel;
 	}
 
 	onOpen(): void {
@@ -131,7 +131,7 @@ export class DictateModal extends Modal {
 			case "starting":
 				this.head(head, "busy", "Starting");
 				this.stage(body, "0:00", true, false, false, "Allow the microphone if Obsidian asks.");
-				this.foot(foot, this.steps("todo", "todo"), [["Cancel", () => this.close()]]);
+				this.foot(foot, { step: "todo" }, [["Cancel", () => this.close()]]);
 				this.drawWave(false);
 				break;
 			case "recording":
@@ -143,17 +143,15 @@ export class DictateModal extends Modal {
 				break;
 			case "cleaning":
 				this.head(head, "busy", "Cleaning");
-				this.stage(body, fmt(p.durationMs), false, false, true, p.terms === null ? "Sending the take" : `Biased with ${p.terms} ${plural(p.terms, "term")}`);
-				this.foot(foot, this.steps("running", "todo"), [["Cancel", () => this.close()]]);
-				this.drawWave(true);
-				break;
-			case "polishing":
-				this.head(head, "busy", "Polishing");
-				this.stage(body, fmt(p.durationMs), false, false, true, `${POLISH_LEVELS[p.level]} polish · names from the terms note`);
-				this.foot(foot, this.steps("done", "running", true), [
-					["Cancel", () => this.close()],
-					["Skip", () => this.session.skipPolish()],
-				]);
+				this.stage(
+					body,
+					fmt(p.durationMs),
+					false,
+					false,
+					true,
+					p.terms === null ? "Sending the take" : `${STYLES[p.style]} · ${p.terms} ${plural(p.terms, "term")}`,
+				);
+				this.foot(foot, { step: "running" }, [["Cancel", () => this.close()]]);
 				this.drawWave(true);
 				break;
 			case "ready": {
@@ -162,13 +160,16 @@ export class DictateModal extends Modal {
 				this.textEl.addEventListener("scroll", () => this.updateFade());
 				const meta = body.createDiv({ cls: "spoken-meta" });
 				// Counted without the brackets, so turning links on doesn't change it.
-				const n = words(p.polish.text);
+				const n = words(p.plain);
 				meta.createSpan({ cls: "spoken-facts", text: `${n} ${plural(n, "word")} · ${fmt(p.durationMs)}` });
 				if (!p.targetGone) {
 					const end = meta.createDiv({ cls: "spoken-meta-end" });
-					this.levelControl(end, selectedLevel(p.polish));
+					this.styleControl(end, selectedStyle(p));
 					if (p.links !== undefined) this.linkToggle(end, p.links);
-					if (!p.polish.ran) body.createDiv({ cls: "spoken-note", text: `Polish did not run: ${p.polish.why}. This is the transcript as heard.` });
+					if (p.fallback !== undefined) {
+						const note = body.createDiv({ cls: ["spoken-note", "is-fallback"], text: SIMPLER_TRANSCRIPTION });
+						setTooltip(note, p.fallback);
+					}
 					this.foot(foot, ["Insert", () => this.insert(p.text)], [
 						["Discard", () => this.close()],
 						["Retake", () => void this.session.retake()],
@@ -244,7 +245,7 @@ export class DictateModal extends Modal {
 		head.createDiv({ cls: "spoken-into", text: this.target.file.basename });
 	}
 
-	/** Recording's hero, kept through Cleaning and Polishing: the timer, the wave, one caption. */
+	/** Recording's hero, kept through Cleaning: the timer, the wave, one caption. */
 	private stage(body: HTMLElement, now: string, cap: boolean, amber: boolean, frozen: boolean, caption: string): void {
 		const stage = body.createDiv({ cls: "spoken-stage" });
 		const clock = stage.createDiv({ cls: ["spoken-clock", ...(amber ? ["is-amber"] : []), ...(frozen ? ["is-faint"] : [])] });
@@ -266,8 +267,8 @@ export class DictateModal extends Modal {
 	 * one row.
 	 */
 	private foot(foot: HTMLElement, primary: Primary, quiet: Quiet[]): void {
-		if ("steps" in primary) {
-			this.progress(foot, primary.steps);
+		if ("step" in primary) {
+			this.progress(foot, primary.step);
 		} else {
 			const b = foot.createEl("button", { cls: ["spoken-primary", "mod-cta"], text: primary[0] });
 			b.addEventListener("click", primary[1]);
@@ -280,36 +281,29 @@ export class DictateModal extends Modal {
 		}
 	}
 
-	/** Transcribe, then Polish unless it is off: where this take is. */
-	private steps(transcribe: Step, polish: Step, polishing = false): Primary {
-		return { steps: polishing || this.polishLevel() !== "off" ? [transcribe, polish] : [transcribe] };
-	}
-
-	/** Two thin segments (one when Polish is off), each named beneath: done in the accent colour, running shimmering, to come muted. */
-	private progress(foot: HTMLElement, steps: Step[]): void {
+	/** One thin segment, named beneath: shimmering while running, muted before. */
+	private progress(foot: HTMLElement, step: Step): void {
 		const line = foot.createDiv({ cls: "spoken-progress", attr: { role: "list", "aria-label": "Progress" } });
-		steps.forEach((step, i) => {
-			const item = line.createDiv({
-				cls: ["spoken-step", `is-${step}`],
-				attr: { role: "listitem", ...(step === "running" ? { "aria-current": "step" } : {}) },
-			});
-			item.createDiv({ cls: "spoken-step-bar" });
-			item.createDiv({ cls: "spoken-step-label", text: i === 0 ? "Transcribe" : "Polish" });
+		const item = line.createDiv({
+			cls: ["spoken-step", `is-${step}`],
+			attr: { role: "listitem", ...(step === "running" ? { "aria-current": "step" } : {}) },
 		});
+		item.createDiv({ cls: "spoken-step-bar" });
+		item.createDiv({ cls: "spoken-step-label", text: "Transcribe" });
 	}
 
-	/** Off · Light · Full: the level this take shows, and the others one tap away (each re-polishes the kept transcript). */
-	private levelControl(meta: HTMLElement, current: PolishLevel | null): void {
-		const seg = meta.createDiv({ cls: "spoken-seg", attr: { role: "group", "aria-label": "Polish" } });
-		for (const level of Object.keys(POLISH_LEVELS) as PolishLevel[]) {
-			const on = level === current;
+	/** As I said it · Clean · Rewrite: the style this take shows; another tap re-sends the kept recording. */
+	private styleControl(meta: HTMLElement, current: Style | null): void {
+		const seg = meta.createDiv({ cls: "spoken-seg", attr: { role: "group", "aria-label": "Style" } });
+		for (const style of Object.keys(STYLES) as Style[]) {
+			const on = style === current;
 			const b = seg.createEl("button", {
 				cls: ["spoken-seg-item", ...(on ? ["is-active"] : [])],
-				text: POLISH_LEVELS[level],
+				text: STYLES[style],
 				attr: { "aria-pressed": on ? "true" : "false" },
 			});
 			b.addEventListener("click", () => {
-				if (!on) void this.session.repolish(level);
+				if (!on) void this.session.restyle(style);
 			});
 		}
 	}
@@ -413,9 +407,9 @@ export class DictateModal extends Modal {
 	}
 }
 
-/** The segment lit on the Ready sheet: the level that ran, or none when Polish fell back to the transcript. */
-export function selectedLevel(p: Polished): PolishLevel | null {
-	return p.ran ? p.level : null;
+/** The segment lit on the Ready sheet: the style that ran, or none when Spoken fell back to the verbatim transcriber. */
+export function selectedStyle(p: { style: Style; fallback?: string }): Style | null {
+	return p.fallback === undefined ? p.style : null;
 }
 
 function fmt(ms: number): string {

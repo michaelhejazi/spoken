@@ -14,6 +14,7 @@ export interface FakeGemini {
 	key: string;
 	requests: FakeGeminiRequest[];
 	rejectVocabulary: boolean;
+	rejectLanguage: boolean;
 	respondNext(status: number, body: unknown, delayMs?: number): void;
 	close(): Promise<void>;
 }

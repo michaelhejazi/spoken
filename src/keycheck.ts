@@ -1,9 +1,11 @@
-// The settings tab's Check key: one small request that proves both the key and
-// the model name, and a second for the polish model (src/polish.ts). GET .../v1beta/models/{model} reads the model's own record;
-// it costs no tokens, and Google answers it only for a key it accepts and a
-// model it has. docs/gemini-request.md describes it beside the take's request.
+// The settings tab's Check key: one small request per model that proves both
+// the key and the models Spoken uses (the configured one-pass model and the
+// fallback verbatim transcriber). GET .../v1beta/models/{model} reads the
+// model's own record; it costs no tokens, and Google answers it only for a key
+// it accepts and a model it has. docs/gemini-request.md describes it beside
+// the take's requests.
 
-import { DEFAULT_MODEL } from "./gemini";
+import { DEFAULT_MODEL } from "./gemini-request";
 import { HttpClient, HttpRequest, parseJson, send } from "./http";
 
 export const MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -21,17 +23,21 @@ export interface KeyCheck {
 export const CHECK_NO_KEY = "Paste a key first.";
 export const CHECK_REFUSED = "Google refused this key. Copy it again from Google AI Studio.";
 export const CHECK_UNREACHABLE = "Google couldn't be reached. Check the connection and try again.";
-export const checkWorks = (model: string) => `The key works, and the model ${model} exists.`;
-export const checkUnknownModel = (model: string) =>
+export const checkWorks = (model: string): string => `The key works, and the model ${model} exists.`;
+export const checkUnknownModel = (model: string): string =>
 	`The key works, but Google has no model called "${model}". Check the model name.`;
-export const checkBothWork = (model: string, polishModel: string) =>
-	`The key works, and the models ${model} and ${polishModel} exist.`;
-export const checkUnknownPolishModel = (polishModel: string) =>
-	`The key works, but Google has no model called "${polishModel}". Check the polish model name.`;
+export const checkBothWork = (model: string, fallbackModel: string): string =>
+	`The key works, and the models ${model} and ${fallbackModel} exist.`;
+export const checkUnknownFallbackModel = (fallbackModel: string): string =>
+	`The key works, but Google has no fallback model called "${fallbackModel}".`;
+
+function cleanModelName(model: string): string {
+	return model.trim().replace(/^models\//, "") || DEFAULT_MODEL;
+}
 
 /** The request Check key sends. The key goes in a header, never in the URL. */
 export function keyCheckRequest(key: string, model: string, base = MODELS_ENDPOINT): HttpRequest {
-	const name = model.trim().replace(/^models\//, "") || DEFAULT_MODEL;
+	const name = cleanModelName(model);
 	return {
 		url: `${base}/${encodeURIComponent(name)}`,
 		method: "GET",
@@ -47,20 +53,21 @@ export async function checkGeminiKey(
 	waitMs = CHECK_WAIT_MS,
 	/** Tests point this at test/fake-gemini.mjs; the plugin never changes it. */
 	base = MODELS_ENDPOINT,
-	/** Checked after the transcribing model, in the same press, when given. */
-	polishModel?: string,
+	/** Checked after the main model, in the same press, when given. */
+	fallbackModel?: string,
 ): Promise<KeyCheck> {
-	const first = await checkModel(key, model, http, waitMs, base);
-	const polish = polishModel?.trim();
-	if (first.outcome !== "works" || !polish) return first;
-	const second = await checkModel(key, polish, http, waitMs, base);
-	if (second.outcome === "works") return { outcome: "works", sentence: checkBothWork(model.trim() || DEFAULT_MODEL, polish) };
-	if (second.outcome === "unknown model") return { outcome: "unknown model", sentence: checkUnknownPolishModel(polish) };
+	const primary = cleanModelName(model);
+	const first = await checkModel(key, primary, http, waitMs, base);
+	const fallback = fallbackModel?.trim().replace(/^models\//, "");
+	if (first.outcome !== "works" || !fallback || fallback === primary) return first;
+	const second = await checkModel(key, fallback, http, waitMs, base);
+	if (second.outcome === "works") return { outcome: "works", sentence: checkBothWork(primary, fallback) };
+	if (second.outcome === "unknown model") return { outcome: "unknown model", sentence: checkUnknownFallbackModel(fallback) };
 	return second;
 }
 
 async function checkModel(key: string, model: string, http: HttpClient, waitMs: number, base: string): Promise<KeyCheck> {
-	const name = model.trim() || DEFAULT_MODEL;
+	const name = cleanModelName(model);
 	if (!key.trim()) return { outcome: "no key", sentence: CHECK_NO_KEY };
 	let res;
 	try {

@@ -39,20 +39,26 @@ The fake Gemini (`test/fake-gemini.mjs`) serves the interactions endpoint and
 model records; its key is `fake-gemini-key-not-a-secret`. Over it and the
 other fakes, the tests cover:
 
-- the request the Gemini provider builds: the JSON body with and without
-  terms, the base64 audio and the MIME mapping for WebM and MP4
-- the sentence shown for each error, and Gemini's vocabulary fallback
-- Check key's request and its outcomes: the key works, refused, unknown model,
-  Google unreachable
-- the settings tab's rows, over a stand-in for Obsidian 1.13's declarative
-  settings (`getSettingDefinitions()`) that draws only the visible rows
+- the requests the Gemini provider builds: one-pass Flash (`system_instruction`,
+  `store: false`, all terms uncapped, three styles), the verbatim fallback
+  (`mode: "verbatim"`, 100-term cap, clean BCP-47 `language_codes`), the base64
+  audio and the MIME mapping for WebM and MP4
+- the timeout ceiling, error and reply-guard fallbacks, the fallback's 400 retry
+  chain (drop vocabulary, then language), and the sentence shown when both fail
+- Check key's request for both models and its outcomes: works, refused, unknown
+  model, Google unreachable
+- the settings tab's rows, migration from Polish (`off`/`light`/`full`) to
+  Style (`said`/`clean`/`rewrite`), over a stand-in for Obsidian 1.13's
+  declarative settings (`getSettingDefinitions()`) that draws only the visible
+  rows
 - the Report a problem link's body, and that it never carries a key
 - opening the terms note without Obsidian's private settings API
 - the terms note parsed from `test/fixtures/Dictation terms.md`, the vocabulary
   list and its caps, and the move from 0.1's settings
+- links applied over both one-pass and fallback words
 - the spacing rule for inserted words
-- the sheet's state machine through every way out, over a fake microphone that
-  checks it was released
+- the sheet's state machine through every way out (including style switches
+  re-sending the kept audio), over a fake microphone that checks it was released
 - the screen wake lock and the three haptic moments
 - that the README gives the key steps word for word as the settings do
 
@@ -76,11 +82,12 @@ from there. Change them there and nowhere else:
 - **The haptic patterns**: `HAPTICS` in `src/signals.ts` (started, warning,
   cap), with the tone that replaces them where vibration isn't felt.
 - **The names and terms**: what counts as a term in the note is
-  `src/termsnote.ts`; how many are sent, and how long each may be, is
-  `src/vocabulary.ts`.
-- **The Polish prompt**: `polishPrompt()` in `src/polish.ts`, built from
-  three constants beside it, with the guard's thresholds (`WORD_DRIFT`) and
-  the default polish model.
+  `src/termsnote.ts`; `allTerms()` in `src/vocabulary.ts` builds the uncapped
+  list for one-pass Flash, while the 100-term fallback caps live in
+  `src/gemini-request.ts`.
+- **The style prompts and reply guard**: `STYLE_PROMPTS`, `stylePrompt()`,
+  `onePassBody()`, `fallbackBody()`, `flashWaitMs()` and `guardReply()` in
+  `src/gemini-request.ts` (zero imports, importable directly from Node 24).
 - **The steps to a Gemini key**: `KEY_STEPS` and `KEY_PRICING` in
   `src/settings.ts`. The README repeats them, and a test fails if the two
   differ.
@@ -94,16 +101,17 @@ Please keep it that way.
 | File | What it does |
 |---|---|
 | `src/main.ts` | The plugin: the Dictate command and ribbon icon, settings, reading the terms note through the vault, Check key and the Report a problem link. |
-| `src/transcriber.ts` | `Transcriber.transcribe(audio, mimeType, terms) → {text, biased}`, the only thing the sheet knows about transcribing. |
+| `src/transcriber.ts` | `Transcriber.transcribe(audio, mimeType, terms, options) → {text, biased, fallback?}`, the only thing the sheet knows about transcribing. |
 | `src/provider.ts` | The provider setting, the providers there are, and `makeTranscriber()`, the one place a transcriber is constructed. |
-| `src/gemini.ts` | `GeminiTranscriber`: the take to Gemini's Interactions API under the user's key. |
-| `src/polish.ts` | Polish: the second call, a fast text model reading the transcript with every term, the prompt, and the guard that decides whether its answer is shown or the transcript is. |
-| `src/keycheck.ts` | Check key: one GET for each model's record (transcribing, then polishing), and what the answer means. |
+| `src/gemini-request.ts` | Zero-import pure module: the three verbatim style prompts, `onePassBody()`, `fallbackBody()`, `flashWaitMs()`, `cleanLanguageTag()`, `outputText()` and `guardReply()`. Directly importable from Node 24. |
+| `src/gemini.ts` | `GeminiTranscriber`: one-pass Flash call with timeout ceiling and reply guard, falling back to `gemini-3.5-transcribe` in verbatim mode on timeout, error or rejected reply. |
+| `src/keycheck.ts` | Check key: one GET for each model's record (configured model, then fallback transcriber), and what the answer means. |
 | `src/http.ts` | What the requests share: Obsidian's `requestUrl` (so no browser CORS applies) and the wait. |
 | `src/feedback.ts` | The Report a problem link and its four facts. |
-| `src/settings.ts` | The settings, their upgrade from 0.1, the settings tab and the key steps. |
+| `src/settings.ts` | The settings, their migration (including 0.5–0.7 Polish → Style), the settings tab and the key steps. |
 | `src/termsnote.ts` | The terms note: parsing it, creating it, moving 0.1's list into it. |
-| `src/session.ts` | The sheet's state machine: starting, recording, cleaning, polishing, ready, not cleaned, unsupported, closed. It keeps the transcript as heard until Insert or Discard, so another polish level re-polishes it. It uses no DOM and no Obsidian, so it can be tested on its own. |
+| `src/links.ts` | Links: parsing the link phrases note and inserting wiki-links locally over the final words. |
+| `src/session.ts` | The sheet's state machine: starting, recording, cleaning, ready, not cleaned, unsupported, closed. It keeps the recording in memory until Insert or Discard so Try again and Ready-sheet style switches can re-send it. It uses no DOM and no Obsidian, so it can be tested on its own. |
 | `src/recorder.ts` | `MediaRecorder` over `getUserMedia`. It asks for Opus in WebM at 32 kbit/s where the platform offers it, and the recording's real MIME type is what gets sent. |
 | `src/signals.ts` | The three haptic patterns by name (`HAPTICS`), and the soft-tone fallback where vibration isn't felt. |
 | `src/wakelock.ts` | `ScreenWake`: keeps the screen on while the session is recording, asking again whenever the page is shown. |

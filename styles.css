@@ -25,7 +25,7 @@
 .modal.spoken-modal .modal-content.spoken {
 	display: flex;
 	flex-direction: column;
-	/* Starting, Recording, Cleaning and Polishing share one compact height, so
+	/* Starting, Recording and Cleaning share one compact height, so
 	   moving between them moves nothing. */
 	--spoken-compact: min(380px, calc(72 * var(--spoken-vh, 1vh)));
 	height: var(--spoken-compact);
@@ -165,7 +165,7 @@
 	}
 }
 
-/* Recording, Cleaning and Polishing share this, so moving between them moves nothing. */
+/* Recording and Cleaning share this, so moving between them moves nothing. */
 .spoken-stage {
 	flex: 1;
 	display: flex;
@@ -256,13 +256,17 @@
 .spoken-meta {
 	flex: none;
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: var(--size-4-3);
+	gap: var(--size-4-2) var(--size-4-3);
 	padding-top: var(--size-4-3);
 	font-size: var(--font-ui-small);
 	color: var(--text-muted);
 	font-variant-numeric: tabular-nums;
+}
+.spoken-facts {
+	white-space: nowrap;
 }
 .spoken-note {
 	flex: none;
@@ -270,11 +274,16 @@
 	font-size: var(--font-ui-small);
 	color: var(--text-muted);
 }
+.spoken-note.is-fallback {
+	align-self: flex-start;
+	text-decoration: underline dotted var(--text-faint);
+	text-underline-offset: 3px;
+}
 .spoken-note.is-error {
 	color: var(--text-error);
 }
 
-/* Off · Light · Full. */
+/* As I said it · Clean · Rewrite. */
 .spoken-seg {
 	display: inline-flex;
 	flex: none;
@@ -285,13 +294,14 @@
 }
 .modal.spoken-modal button.spoken-seg-item {
 	height: 28px;
-	padding: 0 var(--size-4-3);
+	padding: 0 var(--size-4-2);
 	border: none;
 	border-radius: var(--radius-l);
 	background: transparent;
 	box-shadow: none;
 	font-size: var(--font-ui-small);
 	font-weight: var(--font-medium);
+	white-space: nowrap;
 	color: var(--text-muted);
 	cursor: pointer;
 	transition: background-color 150ms ease, color 150ms ease;
@@ -302,7 +312,7 @@
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
 
-/* The meta line's right end: the level control, then the link glyph. */
+/* The meta line's right end: the style control, then the link glyph. */
 .spoken-meta-end {
 	display: flex;
 	flex: none;

@@ -34,17 +34,16 @@ const PHRASES: Phrase[] = [
 interface State {
 	name: string;
 	phase: Phase;
-	/** Polish set to Off in settings: the progress line has one step. */
-	polishOff?: true;
 }
 
 const ready = (text: string, extra: Partial<Extract<Phase, { kind: "ready" }>> = {}): Phase => ({
 	kind: "ready",
 	text,
+	plain: text,
 	biased: true,
 	durationMs: 42_000,
 	targetGone: false,
-	polish: { text, level: "light", ran: true },
+	style: "clean",
 	...extra,
 });
 
@@ -52,14 +51,12 @@ const STATES: State[] = [
 	{ name: "Starting", phase: { kind: "starting" } },
 	{ name: "Recording", phase: { kind: "recording", elapsedMs: 42_000, warning: false } },
 	{ name: "Recording, 30 s left", phase: { kind: "recording", elapsedMs: CAP_MS - 28_000, warning: true } },
-	{ name: "Cleaning", phase: { kind: "cleaning", durationMs: 42_000, terms: 12 } },
-	{ name: "Cleaning, Polish off", phase: { kind: "cleaning", durationMs: 42_000, terms: 12 }, polishOff: true },
-	{ name: "Polishing", phase: { kind: "polishing", durationMs: 42_000, level: "light" } },
+	{ name: "Cleaning", phase: { kind: "cleaning", durationMs: 42_000, terms: 12, style: "clean" } },
 	{ name: "Ready, long", phase: ready(LONG) },
-	{ name: "Ready, links on", phase: ready(linkText(LONG, PHRASES), { polish: { text: LONG, level: "light", ran: true }, links: true }) },
+	{ name: "Ready, links on", phase: ready(linkText(LONG, PHRASES), { plain: LONG, links: true }) },
 	{ name: "Ready, links off", phase: ready(LONG, { links: false }) },
 	{ name: "Ready, short", phase: ready(SHORT) },
-	{ name: "Ready, not polished", phase: ready(SHORT, { polish: { text: SHORT, level: "light", ran: false, why: "Gemini took too long" } }) },
+	{ name: "Ready, simpler", phase: ready(SHORT, { fallback: "Gemini took too long." }) },
 	{ name: "Ready, note gone", phase: ready(SHORT, { targetGone: true }) },
 	{ name: "Failed", phase: { kind: "failed", message: "Google couldn't be reached. The recording is still here.", durationMs: 42_000, takeKept: true } },
 	{ name: "Unsupported", phase: { kind: "unsupported", message: "This device can't record audio in Obsidian, so there is nothing to dictate with here." } },
@@ -83,7 +80,7 @@ interface Inside {
 	session: Record<string, unknown> & { level(): number };
 }
 
-const ACTIONS = ["stop", "retry", "retake", "repolish", "skipPolish"] as const;
+const ACTIONS = ["stop", "retry", "retake", "restyle"] as const;
 
 function log(text: string): void {
 	const el = document.getElementById("log");
@@ -124,9 +121,9 @@ class Frame {
 			recorders: () => ({ start: () => new Promise<void>(() => {}), stop: () => new Promise(() => {}), release() {}, level: () => 0, onError: null }),
 			transcriber: { transcribe: () => new Promise(() => {}) },
 			terms: () => [],
-			polisher: { polish: () => new Promise(() => {}) },
-			polishLevel: () => (this.state?.polishOff ? "off" : "light"),
-			polishTerms: () => [],
+			style: () => "clean",
+			links: () => false,
+			linkPhrases: () => [],
 			capMs: CAP_MS,
 			clock: { now: () => Date.now(), every: () => () => {} },
 			signal: () => {},
@@ -156,7 +153,7 @@ class Frame {
 			const p = this.state?.phase;
 			if (p?.kind !== "ready") return;
 			log(`Pressed: session.setLinks(${on})`);
-			inside.render({ ...p, links: on, text: on ? linkText(p.polish.text, PHRASES) : p.polish.text });
+			inside.render({ ...p, links: on, text: on ? linkText(p.plain, PHRASES) : p.plain });
 		};
 		return modal;
 	}

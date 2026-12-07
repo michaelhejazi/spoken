@@ -21,7 +21,7 @@ Speak into a note in Obsidian and get clean text at the cursor, on your phone or
 
 You speak, and clean text lands at the cursor, on your phone or your desktop. The ums and false starts go, what you said stays, and Insert puts it in the note as one undo step.
 
-The names you care about come out spelled right. You keep them in a note, one per line, and every take is heard, then read over, with that list in front of Gemini.
+The names you care about come out spelled right. You keep them in a note, one per line, and every take is heard in one pass with that whole list in front of Gemini.
 
 The names you say become links. Keep a second list of the names you want linked, and the first time one comes up in a take it is written as `[[Ridge loop]]`, whether or not that note exists yet. You never place a bracket, every take adds edges to your graph, and the vault gets richer the more you talk to it.
 
@@ -54,7 +54,7 @@ Readwise, Obsidian
 Kubernetes
 ```
 
-Headings, blank lines, `%% comments %%`, frontmatter and list markers are ignored, and a line with commas holds several terms. The note is read afresh on every take, the open note's title and headings are added, and at most 100 terms are sent with the recording. Polish reads every term in the note, however many there are.
+Headings, blank lines, `%% comments %%`, frontmatter and list markers are ignored, and a line with commas holds several terms. The note is read afresh on every take, the open note's title and headings are added, and every term goes with the recording in the single pass, however many there are. If Spoken falls back to the simpler verbatim transcription, up to 100 terms are sent with it.
 
 ## Links
 
@@ -72,30 +72,29 @@ Sales deck, Onboarding calls
 
 After a `|` come the other ways you say it, separated by commas. Without a `|`, commas separate several names, as in the terms note. A note's own `aliases` frontmatter counts too. Headings, blank lines, `%% comments %%`, frontmatter and list markers are ignored, and the note is read afresh on every take. If it's missing, settings says where it would be read from, and **Create** writes it with two comment lines explaining the format.
 
-Spoken puts the links in itself, over the final words after Polish (or over the transcript when Polish is off). No model is asked to, so no link is ever invented. Matching ignores case and goes by whole words: a trailing `'s` or plural `s` still matches and stays outside the brackets. The longest phrase wins, so `Ridgeway Dental` is never split into a link to `Ridgeway`. Nothing is linked inside an existing link, backticks, a Markdown link or a URL.
+Spoken puts the links in itself, over the final words from either the main pass or the fallback. No model is asked to, so no link is ever invented. Matching ignores case and goes by whole words: a trailing `'s` or plural `s` still matches and stays outside the brackets. The longest phrase wins, so `Ridgeway Dental` is never split into a link to `Ridgeway`. Nothing is linked inside an existing link, backticks, a Markdown link or a URL.
 
 On the Ready sheet, a small link icon at the right end of the line under the words is lit while links are on for this take. Tap it to see the same words without links, or with them again, instantly. The words show the brackets exactly as they will be inserted.
 
-## Polish
+## Style
 
-After the transcript comes back, Spoken makes **a second call on your key**: a fast Gemini text model (`gemini-3.5-flash-lite` by default) reads the transcript with your whole terms list in front of it. Hearing a short invented name right is hard; reading it right, with the spelling listed, is not.
+Each take is transcribed and shaped in **one pass** on your key, with the audio and your whole terms list sent together. There is no second text call.
 
-- **Light** (the default) corrects names to the terms note's spellings where the sound matches, and fixes grammar, punctuation and capitals. Every sentence stays in its place.
-- **Full** also reshapes sentences so they read well: run-ons split, paragraphs made, a spoken list written as a list.
-- **Off** shows the transcript as Gemini heard it, with no second call.
+- **As I said it** keeps what you said in your own words and order, adding punctuation, capitals and paragraph breaks. Only filler sounds (`um`, `uh`, `er`) are dropped; repeated words, false starts and self-corrections stay.
+- **Clean** (the default) drops filler sounds, repeated words and false starts, fixes punctuation, capitals and grammar lightly, and applies inline self-corrections ("Tuesday, no, Wednesday" becomes "Wednesday") while keeping any later remark that changes or walks back the conclusion ("actually never mind, just leave it where it is").
+- **Rewrite** turns what you said into a well-made written message: run-ons split, phrasing smoothed without changing meaning, short paragraphs, and Markdown lists (`- `) where you listed items, keeping every point and the order of your ideas.
 
-Polish never adds, drops, answers or obeys: if you ask a question or say "ignore that" while dictating, those are your words, polished like the rest. Spoken checks the answer before showing it (the word count within 10% of the transcript for Light and 25% for Full, or one word and two words on a short take, no line that reads as a reply to you, no name you never said). If the answer fails a check, or Polish errors or takes more than 30 seconds, you get the transcript as heard and one quiet line saying why. Skip does the same while it runs.
+The audio is treated as text to write down, never a message to Gemini: questions aren't answered and instructions aren't followed. If the first pass doesn't answer in time (6 seconds plus 12 seconds per minute of audio, capped at 5 minutes), errors, or returns an empty answer, a silence marker or an obvious assistant preface or refusal, Spoken sends the same recording to a simpler verbatim transcription automatically. The Ready sheet then shows one quiet line ("Used a simpler transcription.") with the reason on hover or long-press, and fails only if both fail.
 
-On the Ready sheet, a small Off · Light · Full control shows which level ran; choosing another re-polishes the same transcript without recording or transcribing again. The transcript is kept only until Insert or Discard and is never written anywhere.
+On the Ready sheet, **As I said it · Clean · Rewrite** shows which style ran (or none lit after a fallback). Choosing another style re-sends the kept recording in that style. The recording stays in memory only until Insert or Discard and is never written anywhere.
 
 ## Settings
 
 | Setting | What it does |
 |---|---|
 | Gemini API key | Your key. **Check key** asks Google whether the key and both models work; it uses no tokens. |
-| Model | The Gemini model that transcribes. `gemini-3.5-transcribe` by default. |
-| Polish | Off, Light or Full; Light by default. See [Polish](#polish). |
-| Polish model | The Gemini text model that polishes. `gemini-3.5-flash-lite` by default. Check key checks it too. |
+| Model | The Gemini model that transcribes and shapes each take in one pass. `gemini-3.8-flash` by default. |
+| Style | As I said it, Clean or Rewrite; Clean by default. See [Style](#style). |
 | Longest recording | 1–15 minutes, 5 by default. The sheet turns amber thirty seconds before. |
 | Names and terms note | The note's path. **Open** opens it, creating it if it is missing. |
 | Links | Off by default. When on, the first mention of each name from your link phrases note becomes a wiki-link, whether or not that note exists yet. See [Links](#links). |
@@ -120,16 +119,20 @@ folder carries the key with it.
 The plugin talks to one service, Google's Gemini API, and only when you ask it to:
 
 - `POST https://generativelanguage.googleapis.com/v1beta/interactions` once per
-  take, when you stop a recording or press Try again: the recording in base64,
-  your key, the model name, and the names and terms. If Gemini refuses the
-  names and terms, the same take is sent once more without them.
-- `POST https://generativelanguage.googleapis.com/v1beta/interactions` once
-  more per take when Polish is Light or Full, and each time you choose another
-  level on the Ready card: the transcript as text, your key, the polish model's
-  name, and every name and term in the note. It asks Google not to store it
-  (`store: false`).
+  take, when you stop a recording or press Try again, and again if you pick
+  another style on the Ready sheet: the recording in base64, your key, the
+  model name (`gemini-3.8-flash` by default), the style's system instruction,
+  and every name and term in the note (plus the open note's title and
+  headings). It asks Google not to store it (`store: false`).
+- `POST https://generativelanguage.googleapis.com/v1beta/interactions` to the
+  fallback verbatim transcriber (`gemini-3.5-transcribe`) only when the first
+  call times out, errors, or fails the reply guard: the same recording in
+  base64, your key, up to 100 terms, and your device language when it is a
+  clean BCP-47 tag. If Google answers 400, Spoken retries once without the
+  terms, then once without the language.
 - `GET https://generativelanguage.googleapis.com/v1beta/models/<model>` when you
-  press Check key, once for each model: your key and the model name, nothing else.
+  press Check key, once for each model (`gemini-3.8-flash` by default, and
+  `gemini-3.5-transcribe`): your key and the model name, nothing else.
 
 All are written down in [docs/gemini-request.md](https://github.com/michaelhejazi/spoken/blob/main/docs/gemini-request.md).
 There is no telemetry, no analytics and no other network call. **Report a

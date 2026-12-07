@@ -155,7 +155,7 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
 .modal.spoken-modal .modal-content.spoken {
 	display: flex;
 	flex-direction: column;
-	/* Starting, Recording, Cleaning and Polishing share one compact height, so
+	/* Starting, Recording and Cleaning share one compact height, so
 	   moving between them moves nothing. */
 	--spoken-compact: min(380px, calc(72 * var(--spoken-vh, 1vh)));
 	height: var(--spoken-compact);
@@ -295,7 +295,7 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
 	}
 }
 
-/* Recording, Cleaning and Polishing share this, so moving between them moves nothing. */
+/* Recording and Cleaning share this, so moving between them moves nothing. */
 .spoken-stage {
 	flex: 1;
 	display: flex;
@@ -386,13 +386,17 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
 .spoken-meta {
 	flex: none;
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: var(--size-4-3);
+	gap: var(--size-4-2) var(--size-4-3);
 	padding-top: var(--size-4-3);
 	font-size: var(--font-ui-small);
 	color: var(--text-muted);
 	font-variant-numeric: tabular-nums;
+}
+.spoken-facts {
+	white-space: nowrap;
 }
 .spoken-note {
 	flex: none;
@@ -400,11 +404,16 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
 	font-size: var(--font-ui-small);
 	color: var(--text-muted);
 }
+.spoken-note.is-fallback {
+	align-self: flex-start;
+	text-decoration: underline dotted var(--text-faint);
+	text-underline-offset: 3px;
+}
 .spoken-note.is-error {
 	color: var(--text-error);
 }
 
-/* Off · Light · Full. */
+/* As I said it · Clean · Rewrite. */
 .spoken-seg {
 	display: inline-flex;
 	flex: none;
@@ -415,13 +424,14 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
 }
 .modal.spoken-modal button.spoken-seg-item {
 	height: 28px;
-	padding: 0 var(--size-4-3);
+	padding: 0 var(--size-4-2);
 	border: none;
 	border-radius: var(--radius-l);
 	background: transparent;
 	box-shadow: none;
 	font-size: var(--font-ui-small);
 	font-weight: var(--font-medium);
+	white-space: nowrap;
 	color: var(--text-muted);
 	cursor: pointer;
 	transition: background-color 150ms ease, color 150ms ease;
@@ -432,7 +442,7 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
 
-/* The meta line's right end: the level control, then the link glyph. */
+/* The meta line's right end: the style control, then the link glyph. */
 .spoken-meta-end {
 	display: flex;
 	flex: none;
@@ -734,6 +744,10 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
       `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-${name}">${ICONS[name] ?? ""}</svg>`
     );
   }
+  function setTooltip(el, tooltip) {
+    el.setAttribute("title", tooltip);
+    el.setAttribute("aria-label", tooltip);
+  }
   var App = class {
   };
   var TFile = class {
@@ -785,6 +799,18 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
   _Modal.host = document.body;
   var Modal = _Modal;
 
+  // src/gemini-request.ts
+  var STYLES = {
+    said: "As I said it",
+    clean: "Clean",
+    rewrite: "Rewrite"
+  };
+  var MARKER_INNER = "(?:silence|silent|no\\s+(?:speech|audio|sound|words?)(?:\\s+(?:detected|heard|found|present))?|inaudible|unintelligible|indistinguishable|blank[\\s_-]*audio|empty(?:\\s+audio)?|background\\s+noise|white\\s+noise|static|noise|music|applause|laughter|breathing|sigh|cough|pause|mute|muted|nothing|none|n\\/a)";
+  var WRAPPED_MARKER_RE = new RegExp(
+    `\\[${MARKER_INNER}\\]|\\(${MARKER_INNER}\\)|<${MARKER_INNER}>|\\*+${MARKER_INNER}\\*+`,
+    "gi"
+  );
+
   // src/insert.ts
   function withLeadingSpace(lineBeforeCursor, text) {
     if (lineBeforeCursor.length === 0) return text;
@@ -805,101 +831,6 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
     return lines.length === 1 ? { line: at.line, ch: at.ch + text.length } : { line: at.line + lines.length - 1, ch: lines[lines.length - 1].length };
   }
 
-  // src/transcriber.ts
-  var TranscribeError = class extends Error {
-    constructor(message, status) {
-      super(message);
-      this.status = status;
-      this.name = "TranscribeError";
-    }
-  };
-
-  // src/polish.ts
-  var POLISH_LEVELS = {
-    off: "Off",
-    light: "Light",
-    full: "Full"
-  };
-  var WORD_DRIFT = {
-    light: 0.1,
-    full: 0.25
-  };
-  var WORD_FLOOR = {
-    light: 1,
-    full: 2
-  };
-  var WHY_UNREADABLE = "Gemini's answer wasn't a transcript";
-  var WHY_EMPTY = "Gemini's answer was empty";
-  var WHY_REPLY = "Gemini's answer read as a reply, not the transcript";
-  var WHY_SKIPPED = "skipped";
-  var whyWords = (raw, polished) => `the answer had ${polished} words for ${raw} spoken`;
-  var whyNewName = (word) => `the answer had "${word}", which wasn't said`;
-  var PolishError = class extends Error {
-    constructor(why) {
-      super(why);
-      this.why = why;
-      this.name = "PolishError";
-    }
-  };
-  function countWords(text) {
-    return text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
-  }
-  var REPLY_OPENINGS = [
-    /^(sure|certainly|of course|absolutely|got it|understood|great question)\b[,.!:]/i,
-    /^here(?:'s| is| are)\b.*\b(polish|transcript|version|text|edit|answer)/i,
-    /^(i|i'm|i am|i've|i have|i can|i can't|i cannot|i'll|i will|i would)\b.*\b(polish|transcript|help|answer|assist|request|text)\b/i,
-    /^as an (ai|assistant|language model)\b/i,
-    /^(the )?(polished|corrected|edited) (transcript|text|version)\b/i,
-    /^(note|notes|changes)\s*:/i,
-    /<\/?(transcript|terms)>/i
-  ];
-  function looksLikeReply(line, raw) {
-    const l = line.replace(/^[-*>#\s]+/, "").replace(/^["“']/, "").trim();
-    if (!l) return false;
-    const plainRaw = raw.toLowerCase().replace(/\s+/g, " ");
-    return REPLY_OPENINGS.some((re) => {
-      const m = re.exec(l);
-      return !!m && !plainRaw.includes(m[0].toLowerCase().replace(/[,.!:]$/, "").replace(/\s+/g, " "));
-    });
-  }
-  var FUNCTION_WORDS = new Set(
-    "a an the and but or so also then i i'm i'll i've i'd it it's its this that these those there here we you he she they my our your his her their is are was were be to of in on at for with as if when".split(" ")
-  );
-  function bare(word) {
-    return word.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").replace(/[’]/g, "'");
-  }
-  function newName(raw, polished, terms) {
-    const known = new Set([...raw.split(/\s+/), ...terms.flatMap((t) => t.split(/\s+/))].map(bare));
-    for (const word of polished.split(/\s+/)) {
-      const w = bare(word);
-      if (!w || !/^\p{Lu}/u.test(word.replace(/^[^\p{L}\p{N}]+/u, ""))) continue;
-      if (known.has(w) || FUNCTION_WORDS.has(w)) continue;
-      return word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
-    }
-    return null;
-  }
-  function guard(raw, polished, level, terms = []) {
-    if (!polished.trim()) return WHY_EMPTY;
-    const before = countWords(raw);
-    const after2 = countWords(polished);
-    if (Math.abs(after2 - before) > Math.max(WORD_FLOOR[level], WORD_DRIFT[level] * before)) return whyWords(before, after2);
-    if (polished.split("\n").some((line) => looksLikeReply(line, raw))) return WHY_REPLY;
-    const name = newName(raw, polished, terms);
-    if (name) return whyNewName(name);
-    return null;
-  }
-  async function polishTranscript(polisher, raw, level, terms) {
-    if (level === "off") return { text: raw, level, ran: true };
-    let text;
-    try {
-      text = await polisher.polish(raw, level, terms);
-    } catch (e) {
-      return { text: raw, level, ran: false, why: e instanceof PolishError ? e.why : WHY_UNREADABLE };
-    }
-    const why = guard(raw, text, level, terms);
-    return why ? { text: raw, level, ran: false, why } : { text, level, ran: true };
-  }
-
   // src/recorder.ts
   var RecorderCancelled = class extends Error {
     constructor() {
@@ -915,6 +846,15 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
     return "The microphone couldn't be started.";
   }
 
+  // src/transcriber.ts
+  var TranscribeError = class extends Error {
+    constructor(message, status) {
+      super(message);
+      this.status = status;
+      this.name = "TranscribeError";
+    }
+  };
+
   // src/session.ts
   var WARN_BEFORE_CAP_MS = 3e4;
   var TICK_MS = 200;
@@ -927,13 +867,15 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
       this.stopTicking = null;
       this.startedAt = 0;
       this.warned = false;
+      /** Kept in memory for Try again and Ready-sheet style switches; dropped on Insert or Discard, never written anywhere. */
       this.take = null;
-      /** The transcript as heard: kept for re-polishing until Insert or Discard, never written anywhere. */
-      this.raw = null;
+      /** Set when the user explicitly picks another style on the Ready sheet; cleared on a fresh recording or close. */
+      this.chosenStyle = null;
       this.durationMs = 0;
       /** Links for this take: null when the setting was off, else whether the toggle is lit. */
       this.linksOn = null;
       this.phrases = [];
+      this.phrasesRead = false;
       /** Bumped on every way out of a phase, so late answers from an old one are ignored. */
       this.generation = 0;
       this.listeners = [];
@@ -953,11 +895,12 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
       if (this._phase.kind === "closed") return;
       this.letGo();
       this.take = null;
-      this.raw = null;
+      this.chosenStyle = null;
       this.durationMs = 0;
       this.warned = false;
       this.linksOn = this.deps.links() ? true : null;
       this.phrases = [];
+      this.phrasesRead = false;
       const gen = ++this.generation;
       const recorder = this.deps.recorders();
       if (!recorder) {
@@ -989,14 +932,15 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
       this.set({ kind: "recording", elapsedMs: 0, warning: false });
       this.deps.signal("started");
     }
-    /** Stop: the take goes to be cleaned. */
+    /** Stop: the take goes to be cleaned in one pass. */
     async stop() {
       if (this._phase.kind !== "recording" || !this.recorder) return;
       const recorder = this.recorder;
       this.durationMs = this.elapsed();
       this.stopClock();
+      const style = this.deps.style();
       const gen = ++this.generation;
-      this.set({ kind: "cleaning", durationMs: this.durationMs, terms: null });
+      this.set({ kind: "cleaning", durationMs: this.durationMs, terms: null, style });
       let take;
       try {
         take = await recorder.stop();
@@ -1011,39 +955,35 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
       if (this.recorder === recorder) this.recorder = null;
       if (gen !== this.generation) return;
       this.take = take;
-      await this.clean(gen);
+      await this.clean(gen, style);
     }
     /** Try again: resend the kept take, or record afresh if there is none. */
     async retry() {
       if (this._phase.kind !== "failed") return;
       if (!this.take) return this.record();
+      const style = this.chosenStyle ?? this.deps.style();
       const gen = ++this.generation;
-      this.set({ kind: "cleaning", durationMs: this.durationMs, terms: null });
-      await this.clean(gen);
+      this.set({ kind: "cleaning", durationMs: this.durationMs, terms: null, style });
+      await this.clean(gen, style);
     }
     /** Retake: throw the words away and record again. */
     retake() {
       return this.record();
     }
-    /** Polish this take again at another level, from the kept transcript: no re-recording, no re-transcribing. */
-    async repolish(level) {
-      if (this._phase.kind !== "ready" || this._phase.targetGone || !this.raw) return;
+    /** Switch style on the Ready sheet: re-send the kept recording through the same one-pass path. */
+    async restyle(style) {
+      if (this._phase.kind !== "ready" || this._phase.targetGone || !this.take) return;
+      this.chosenStyle = style;
       const gen = ++this.generation;
-      await this.polish(gen, level);
-    }
-    /** Skip, while polishing: show the transcript as heard. */
-    skipPolish() {
-      if (this._phase.kind !== "polishing" || !this.raw) return;
-      const level = this._phase.level;
-      this.generation++;
-      this.ready({ text: this.raw.text, level, ran: false, why: WHY_SKIPPED });
+      this.set({ kind: "cleaning", durationMs: this.durationMs, terms: null, style });
+      await this.clean(gen, style);
     }
     /** The link toggle on the Ready sheet: the same words with or without links, no call made. */
     setLinks(on) {
       const p = this._phase;
       if (p.kind !== "ready" || p.targetGone || this.linksOn === null) return;
       this.linksOn = on;
-      this.set({ ...p, links: on, text: this.linked(p.polish.text) });
+      this.set({ ...p, links: on, text: this.linked(p.plain) });
     }
     /** Insert was pressed but the editor is no longer there: keep the words, offer Copy. */
     targetGone() {
@@ -1055,54 +995,45 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
       this.generation++;
       this.letGo();
       this.take = null;
-      this.raw = null;
+      this.chosenStyle = null;
       this.set({ kind: "closed" });
       this.listeners = [];
     }
-    async clean(gen) {
+    async clean(gen, style) {
       const take = this.take;
       if (!take) return;
       try {
         const terms = await this.deps.terms();
         if (gen !== this.generation) return;
-        this.set({ kind: "cleaning", durationMs: this.durationMs, terms: terms.length });
-        const result = await this.deps.transcriber.transcribe(take.audio, take.mimeType, terms);
+        this.set({ kind: "cleaning", durationMs: this.durationMs, terms: terms.length, style });
+        const result = await this.deps.transcriber.transcribe(take.audio, take.mimeType, terms, {
+          style,
+          durationMs: this.durationMs
+        });
         if (gen !== this.generation) return;
-        this.raw = { text: result.text, biased: result.biased };
-        if (this.linksOn !== null) this.phrases = await this.readPhrases();
+        if (this.linksOn !== null && !this.phrasesRead) {
+          this.phrases = await this.readPhrases();
+          this.phrasesRead = true;
+        }
         if (gen !== this.generation) return;
+        const links = this.linksOn === null ? {} : { links: this.linksOn };
+        const fallback = result.fallback === void 0 ? {} : { fallback: result.fallback };
+        this.set({
+          kind: "ready",
+          text: this.linked(result.text),
+          plain: result.text,
+          biased: result.biased,
+          durationMs: this.durationMs,
+          targetGone: false,
+          style,
+          ...fallback,
+          ...links
+        });
       } catch (e) {
         if (gen !== this.generation) return;
         const message = e instanceof TranscribeError ? e.message : "The recording couldn't be cleaned.";
         this.set({ kind: "failed", message, durationMs: this.durationMs, takeKept: true });
-        return;
       }
-      await this.polish(gen, this.deps.polishLevel());
-    }
-    /** Polishes the kept transcript and shows the result. Polish never fails the take: at worst it shows the transcript. */
-    async polish(gen, level) {
-      const raw = this.raw;
-      if (!raw) return;
-      if (level === "off") {
-        this.ready({ text: raw.text, level, ran: true });
-        return;
-      }
-      this.set({ kind: "polishing", durationMs: this.durationMs, level });
-      let terms = [];
-      try {
-        terms = await this.deps.polishTerms();
-      } catch {
-      }
-      if (gen !== this.generation) return;
-      const result = await polishTranscript(this.deps.polisher, raw.text, level, terms);
-      if (gen !== this.generation) return;
-      this.ready(result);
-    }
-    /** Links go in last, over whatever Polish gave back, so a re-polish is linked afresh. */
-    ready(polish) {
-      if (!this.raw) return;
-      const links = this.linksOn === null ? {} : { links: this.linksOn };
-      this.set({ kind: "ready", text: this.linked(polish.text), biased: this.raw.biased, durationMs: this.durationMs, targetGone: false, polish, ...links });
     }
     linked(text) {
       return this.linksOn ? linkText(text, this.phrases) : text;
@@ -1155,6 +1086,7 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
   };
 
   // src/modal.ts
+  var SIMPLER_TRANSCRIPTION = "Used a simpler transcription.";
   var BARS = 48;
   var GROWN = /* @__PURE__ */ new Set(["ready", "failed", "unsupported"]);
   var SIZING_MS = 200;
@@ -1179,7 +1111,6 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
       };
       this.session = new DictationSession(deps);
       this.capMs = deps.capMs;
-      this.polishLevel = deps.polishLevel;
     }
     onOpen() {
       this.modalEl.addClass("spoken-modal");
@@ -1246,7 +1177,7 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
         case "starting":
           this.head(head, "busy", "Starting");
           this.stage(body, "0:00", true, false, false, "Allow the microphone if Obsidian asks.");
-          this.foot(foot, this.steps("todo", "todo"), [["Cancel", () => this.close()]]);
+          this.foot(foot, { step: "todo" }, [["Cancel", () => this.close()]]);
           this.drawWave(false);
           break;
         case "recording":
@@ -1258,17 +1189,15 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
           break;
         case "cleaning":
           this.head(head, "busy", "Cleaning");
-          this.stage(body, fmt(p.durationMs), false, false, true, p.terms === null ? "Sending the take" : `Biased with ${p.terms} ${plural(p.terms, "term")}`);
-          this.foot(foot, this.steps("running", "todo"), [["Cancel", () => this.close()]]);
-          this.drawWave(true);
-          break;
-        case "polishing":
-          this.head(head, "busy", "Polishing");
-          this.stage(body, fmt(p.durationMs), false, false, true, `${POLISH_LEVELS[p.level]} polish \xB7 names from the terms note`);
-          this.foot(foot, this.steps("done", "running", true), [
-            ["Cancel", () => this.close()],
-            ["Skip", () => this.session.skipPolish()]
-          ]);
+          this.stage(
+            body,
+            fmt(p.durationMs),
+            false,
+            false,
+            true,
+            p.terms === null ? "Sending the take" : `${STYLES[p.style]} \xB7 ${p.terms} ${plural(p.terms, "term")}`
+          );
+          this.foot(foot, { step: "running" }, [["Cancel", () => this.close()]]);
           this.drawWave(true);
           break;
         case "ready": {
@@ -1276,13 +1205,16 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
           this.textEl = body.createDiv({ cls: "spoken-text", text: p.text });
           this.textEl.addEventListener("scroll", () => this.updateFade());
           const meta = body.createDiv({ cls: "spoken-meta" });
-          const n = words(p.polish.text);
+          const n = words(p.plain);
           meta.createSpan({ cls: "spoken-facts", text: `${n} ${plural(n, "word")} \xB7 ${fmt(p.durationMs)}` });
           if (!p.targetGone) {
             const end = meta.createDiv({ cls: "spoken-meta-end" });
-            this.levelControl(end, selectedLevel(p.polish));
+            this.styleControl(end, selectedStyle(p));
             if (p.links !== void 0) this.linkToggle(end, p.links);
-            if (!p.polish.ran) body.createDiv({ cls: "spoken-note", text: `Polish did not run: ${p.polish.why}. This is the transcript as heard.` });
+            if (p.fallback !== void 0) {
+              const note = body.createDiv({ cls: ["spoken-note", "is-fallback"], text: SIMPLER_TRANSCRIPTION });
+              setTooltip(note, p.fallback);
+            }
             this.foot(foot, ["Insert", () => this.insert(p.text)], [
               ["Discard", () => this.close()],
               ["Retake", () => void this.session.retake()]
@@ -1348,7 +1280,7 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
       state.createSpan({ text: word });
       head.createDiv({ cls: "spoken-into", text: this.target.file.basename });
     }
-    /** Recording's hero, kept through Cleaning and Polishing: the timer, the wave, one caption. */
+    /** Recording's hero, kept through Cleaning: the timer, the wave, one caption. */
     stage(body, now, cap, amber, frozen, caption) {
       const stage = body.createDiv({ cls: "spoken-stage" });
       const clock = stage.createDiv({ cls: ["spoken-clock", ...amber ? ["is-amber"] : [], ...frozen ? ["is-faint"] : []] });
@@ -1368,8 +1300,8 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
      * one row.
      */
     foot(foot, primary, quiet) {
-      if ("steps" in primary) {
-        this.progress(foot, primary.steps);
+      if ("step" in primary) {
+        this.progress(foot, primary.step);
       } else {
         const b = foot.createEl("button", { cls: ["spoken-primary", "mod-cta"], text: primary[0] });
         b.addEventListener("click", primary[1]);
@@ -1381,34 +1313,28 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
         b.addEventListener("click", fn);
       }
     }
-    /** Transcribe, then Polish unless it is off: where this take is. */
-    steps(transcribe, polish, polishing = false) {
-      return { steps: polishing || this.polishLevel() !== "off" ? [transcribe, polish] : [transcribe] };
-    }
-    /** Two thin segments (one when Polish is off), each named beneath: done in the accent colour, running shimmering, to come muted. */
-    progress(foot, steps) {
+    /** One thin segment, named beneath: shimmering while running, muted before. */
+    progress(foot, step) {
       const line = foot.createDiv({ cls: "spoken-progress", attr: { role: "list", "aria-label": "Progress" } });
-      steps.forEach((step, i) => {
-        const item = line.createDiv({
-          cls: ["spoken-step", `is-${step}`],
-          attr: { role: "listitem", ...step === "running" ? { "aria-current": "step" } : {} }
-        });
-        item.createDiv({ cls: "spoken-step-bar" });
-        item.createDiv({ cls: "spoken-step-label", text: i === 0 ? "Transcribe" : "Polish" });
+      const item = line.createDiv({
+        cls: ["spoken-step", `is-${step}`],
+        attr: { role: "listitem", ...step === "running" ? { "aria-current": "step" } : {} }
       });
+      item.createDiv({ cls: "spoken-step-bar" });
+      item.createDiv({ cls: "spoken-step-label", text: "Transcribe" });
     }
-    /** Off · Light · Full: the level this take shows, and the others one tap away (each re-polishes the kept transcript). */
-    levelControl(meta, current2) {
-      const seg = meta.createDiv({ cls: "spoken-seg", attr: { role: "group", "aria-label": "Polish" } });
-      for (const level of Object.keys(POLISH_LEVELS)) {
-        const on = level === current2;
+    /** As I said it · Clean · Rewrite: the style this take shows; another tap re-sends the kept recording. */
+    styleControl(meta, current2) {
+      const seg = meta.createDiv({ cls: "spoken-seg", attr: { role: "group", "aria-label": "Style" } });
+      for (const style of Object.keys(STYLES)) {
+        const on = style === current2;
         const b = seg.createEl("button", {
           cls: ["spoken-seg-item", ...on ? ["is-active"] : []],
-          text: POLISH_LEVELS[level],
+          text: STYLES[style],
           attr: { "aria-pressed": on ? "true" : "false" }
         });
         b.addEventListener("click", () => {
-          if (!on) void this.session.repolish(level);
+          if (!on) void this.session.restyle(style);
         });
       }
     }
@@ -1498,8 +1424,8 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
       }
     }
   };
-  function selectedLevel(p) {
-    return p.ran ? p.level : null;
+  function selectedStyle(p) {
+    return p.fallback === void 0 ? p.style : null;
   }
   function fmt(ms) {
     const s = Math.floor(ms / 1e3);
@@ -1528,24 +1454,23 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
   var ready = (text, extra = {}) => ({
     kind: "ready",
     text,
+    plain: text,
     biased: true,
     durationMs: 42e3,
     targetGone: false,
-    polish: { text, level: "light", ran: true },
+    style: "clean",
     ...extra
   });
   var STATES = [
     { name: "Starting", phase: { kind: "starting" } },
     { name: "Recording", phase: { kind: "recording", elapsedMs: 42e3, warning: false } },
     { name: "Recording, 30 s left", phase: { kind: "recording", elapsedMs: CAP_MS - 28e3, warning: true } },
-    { name: "Cleaning", phase: { kind: "cleaning", durationMs: 42e3, terms: 12 } },
-    { name: "Cleaning, Polish off", phase: { kind: "cleaning", durationMs: 42e3, terms: 12 }, polishOff: true },
-    { name: "Polishing", phase: { kind: "polishing", durationMs: 42e3, level: "light" } },
+    { name: "Cleaning", phase: { kind: "cleaning", durationMs: 42e3, terms: 12, style: "clean" } },
     { name: "Ready, long", phase: ready(LONG) },
-    { name: "Ready, links on", phase: ready(linkText(LONG, PHRASES), { polish: { text: LONG, level: "light", ran: true }, links: true }) },
+    { name: "Ready, links on", phase: ready(linkText(LONG, PHRASES), { plain: LONG, links: true }) },
     { name: "Ready, links off", phase: ready(LONG, { links: false }) },
     { name: "Ready, short", phase: ready(SHORT) },
-    { name: "Ready, not polished", phase: ready(SHORT, { polish: { text: SHORT, level: "light", ran: false, why: "Gemini took too long" } }) },
+    { name: "Ready, simpler", phase: ready(SHORT, { fallback: "Gemini took too long." }) },
     { name: "Ready, note gone", phase: ready(SHORT, { targetGone: true }) },
     { name: "Failed", phase: { kind: "failed", message: "Google couldn't be reached. The recording is still here.", durationMs: 42e3, takeKept: true } },
     { name: "Unsupported", phase: { kind: "unsupported", message: "This device can't record audio in Obsidian, so there is nothing to dictate with here." } }
@@ -1558,7 +1483,7 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
     return Math.min(1, 0.06 + 0.75 * syllable + grain);
   }
   var track = (n) => Array.from({ length: n }, (_, i) => loudness(i * 0.09));
-  var ACTIONS = ["stop", "retry", "retake", "repolish", "skipPolish"];
+  var ACTIONS = ["stop", "retry", "retake", "restyle"];
   function log(text) {
     const el = document.getElementById("log");
     if (el) el.textContent = text;
@@ -1598,10 +1523,9 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
         transcriber: { transcribe: () => new Promise(() => {
         }) },
         terms: () => [],
-        polisher: { polish: () => new Promise(() => {
-        }) },
-        polishLevel: () => this.state?.polishOff ? "off" : "light",
-        polishTerms: () => [],
+        style: () => "clean",
+        links: () => false,
+        linkPhrases: () => [],
         capMs: CAP_MS,
         clock: { now: () => Date.now(), every: () => () => {
         } },
@@ -1635,7 +1559,7 @@ h1 { font-size: 15px; font-weight: 600; margin: 0; }
         const p = this.state?.phase;
         if (p?.kind !== "ready") return;
         log(`Pressed: session.setLinks(${on})`);
-        inside.render({ ...p, links: on, text: on ? linkText(p.polish.text, PHRASES) : p.polish.text });
+        inside.render({ ...p, links: on, text: on ? linkText(p.plain, PHRASES) : p.plain });
       };
       return modal;
     }

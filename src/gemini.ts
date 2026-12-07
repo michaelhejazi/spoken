@@ -1,17 +1,91 @@
 // The Gemini implementation of Transcriber: the take goes straight from the
 // device to Google's Interactions API under the user's own key.
-// POST https://generativelanguage.googleapis.com/v1beta/interactions;
+// One pass on gemini-3.8-flash (with the style prompt and every term, store: false,
+// default thinking) within a 6 s + 12 s/min ceiling (cap 300 s); if that times
+// out, errors, or fails the reply guard, the same audio falls back to
+// gemini-3.5-transcribe in verbatim mode (up to 100 terms, device BCP-47
+// language, retrying without vocabulary then without language on 400).
 // docs/gemini-request.md says what is sent and why.
 
-import { HttpClient, HttpRequest, WAIT_MS, parseJson, send } from "./http";
-import { Transcriber, TranscribeError, Transcript } from "./transcriber";
+import {
+	DEFAULT_MODEL,
+	FALLBACK_MODEL,
+	GEMINI_ENDPOINT,
+	WHY_BAD_KEY,
+	WHY_NOT_FINISHED,
+	WHY_OVERLOADED,
+	WHY_RATE_LIMITED,
+	WHY_TOO_LARGE,
+	WHY_TOO_SLOW,
+	WHY_UNREACHABLE,
+	WHY_UNREADABLE,
+	capVocabulary,
+	cleanLanguageTag,
+	fallbackBody,
+	flashWaitMs,
+	guardReply,
+	onePassBody,
+	outputText,
+	whyError,
+	whyUnknownModel,
+} from "./gemini-request";
+import { HttpClient, HttpRequest, HttpResponse, WAIT_MS, parseJson, send } from "./http";
+import { TranscribeError, TranscribeOptions, Transcriber, Transcript } from "./transcriber";
 
-export const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions";
-export const DEFAULT_MODEL = "gemini-3.5-transcribe";
+export {
+	DEFAULT_MODEL,
+	DEFAULT_STYLE,
+	FALLBACK_MODEL,
+	FLASH_BASE_WAIT_MS,
+	FLASH_MAX_WAIT_MS,
+	FLASH_PER_MINUTE_WAIT_MS,
+	GEMINI_ENDPOINT,
+	PROMPT_COMMON,
+	PROMPT_OUTPUT,
+	PROMPT_TERMS_HEADER,
+	STYLES,
+	STYLE_PROMPTS,
+	WHY_BAD_KEY,
+	WHY_EMPTY,
+	WHY_NOT_FINISHED,
+	WHY_OVERLOADED,
+	WHY_RATE_LIMITED,
+	WHY_REPLY,
+	WHY_SILENCE,
+	WHY_TOO_LARGE,
+	WHY_TOO_SLOW,
+	WHY_UNREACHABLE,
+	WHY_UNREADABLE,
+	capVocabulary,
+	cleanLanguageTag,
+	fallbackBody,
+	flashWaitMs,
+	geminiMime,
+	guardReply,
+	isStyle,
+	onePassBody,
+	outputText,
+	stylePrompt,
+	toBase64,
+	whyError,
+	whyUnknownModel,
+} from "./gemini-request";
+export type { AudioData, FallbackBody, OnePassBody, Style } from "./gemini-request";
 
 export interface GeminiConfig {
 	key: string;
 	model: string;
+}
+
+export interface GeminiOptions {
+	/** Wait for the fallback verbatim call (ms); defaults to WAIT_MS (150 s). */
+	fallbackWaitMs?: number;
+	/** Override the one-pass timeout ceiling (ms, or fn of durationMs); defaults to flashWaitMs. */
+	flashWaitMs?: number | ((durationMs: number) => number);
+	/** Tests point this at test/fake-gemini.mjs; the plugin never changes it. */
+	endpoint?: string;
+	/** Device language getter for the fallback's language_codes; defaults to navigator.language. */
+	language?: () => string | null | undefined;
 }
 
 export const NO_KEY = "Paste your Gemini API key in Spoken's settings.";
@@ -25,99 +99,129 @@ export const TOO_SLOW = "Gemini took too long to answer. The recording is still 
 export const NO_WORDS = "No words were heard in the recording.";
 export const TOO_LARGE = "The recording is too large to send to Gemini in one request.";
 export const UNREADABLE = "Gemini answered with something that isn't a transcript.";
-export const unknownModel = (model: string) =>
+export const unknownModel = (model: string): string =>
 	`Gemini has no model called "${model}". Check the model name in Spoken's settings.`;
 
-/**
- * The MIME type Gemini is told. Parameters are dropped (Chrome's
- * audio/webm;codecs=opus is sent as audio/webm), and iOS's audio/mp4 is sent
- * as audio/m4a, the name Gemini's list has for AAC in MP4. The mp4 mapping has
- * not yet been proved on an iPhone.
- */
-export function geminiMime(mimeType: string): string {
-	const base = mimeType.split(";")[0].trim().toLowerCase();
-	if (base === "audio/mp4" || base === "audio/x-m4a") return "audio/m4a";
-	return base;
-}
-
-export function toBase64(audio: ArrayBuffer): string {
-	const bytes = new Uint8Array(audio);
-	let binary = "";
-	// In slices, so a long take doesn't overflow the argument list.
-	for (let i = 0; i < bytes.length; i += 0x8000) {
-		binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-	}
-	return btoa(binary);
-}
-
-/** The body Gemini is sent; the vocabulary key is left out when there are no terms. */
-export function geminiBody(model: string, audio: ArrayBuffer, mimeType: string, terms: string[]): object {
-	return {
-		model,
-		input: [{ type: "audio", mime_type: geminiMime(mimeType), data: toBase64(audio) }],
-		generation_config: {
-			transcription_config: { mode: "smart", ...(terms.length ? { custom_vocabulary: terms } : {}) },
-		},
-	};
+/** The device's language as a clean BCP-47 tag, or null when missing or noisy. */
+export function deviceLanguage(): string | null {
+	return cleanLanguageTag(typeof navigator !== "undefined" ? navigator.language : undefined);
 }
 
 export class GeminiTranscriber implements Transcriber {
+	private readonly fallbackWaitMs: number;
+	private readonly onePassWait: (durationMs: number) => number;
+	private readonly endpoint: string;
+	private readonly language: () => string | null | undefined;
+
 	constructor(
 		private readonly config: () => GeminiConfig,
 		private readonly http: HttpClient,
-		private readonly waitMs = WAIT_MS,
-		/** Tests point this at test/fake-gemini.mjs; the plugin never changes it. */
-		private readonly endpoint = GEMINI_ENDPOINT,
-	) {}
+		options: GeminiOptions = {},
+	) {
+		this.fallbackWaitMs = options.fallbackWaitMs ?? WAIT_MS;
+		const fw = options.flashWaitMs;
+		this.onePassWait = typeof fw === "number" ? () => fw : (fw ?? flashWaitMs);
+		this.endpoint = options.endpoint ?? GEMINI_ENDPOINT;
+		this.language = options.language ?? deviceLanguage;
+	}
 
-	async transcribe(audio: ArrayBuffer, mimeType: string, terms: string[]): Promise<Transcript> {
+	async transcribe(audio: ArrayBuffer, mimeType: string, terms: string[], options: TranscribeOptions): Promise<Transcript> {
 		const key = this.config().key.trim();
 		const model = this.config().model.trim() || DEFAULT_MODEL;
 		if (!key) throw new TranscribeError(NO_KEY, 0);
 
-		const first = await this.post(key, model, audio, mimeType, terms);
-		if (terms.length && first.status === 400 && /vocabulary/i.test(errorOf(first.text).message)) {
-			// Gemini refused the terms: send once more in smart mode without them.
-			return this.read(await this.post(key, model, audio, mimeType, []), model, false);
-		}
-		return this.read(first, model, terms.length > 0);
+		const attempt = await this.tryOnePass(key, model, audio, mimeType, terms, options);
+		if (attempt.ok) return attempt.transcript;
+		return this.fallback(key, audio, mimeType, terms, attempt.why);
 	}
 
-	private post(key: string, model: string, audio: ArrayBuffer, mimeType: string, terms: string[]) {
+	private async tryOnePass(
+		key: string,
+		model: string,
+		audio: ArrayBuffer,
+		mimeType: string,
+		terms: string[],
+		options: TranscribeOptions,
+	): Promise<{ ok: true; transcript: Transcript } | { ok: false; why: string }> {
+		const body = onePassBody(model, options.style, audio, mimeType, terms);
+		let res: HttpResponse;
+		try {
+			res = await this.post(key, body, this.onePassWait(options.durationMs), {
+				unreachable: WHY_UNREACHABLE,
+				tooSlow: WHY_TOO_SLOW,
+			});
+		} catch (e) {
+			return { ok: false, why: e instanceof TranscribeError ? e.message : WHY_UNREACHABLE };
+		}
+		if (res.status !== 200) {
+			return { ok: false, why: flashFailureReason(res.status, errorOf(res.text), model) };
+		}
+		const json = parseJson(res.text);
+		if (!json) return { ok: false, why: WHY_UNREADABLE };
+		if (json.status !== "completed") return { ok: false, why: WHY_NOT_FINISHED };
+		const text = outputText(json).trim();
+		const why = guardReply(text);
+		if (why) return { ok: false, why };
+		const biased = terms.some((t) => t.trim().length > 0);
+		return { ok: true, transcript: { text, biased } };
+	}
+
+	private async fallback(
+		key: string,
+		audio: ArrayBuffer,
+		mimeType: string,
+		terms: string[],
+		why: string,
+	): Promise<Transcript> {
+		let vocab = capVocabulary(terms);
+		let lang = cleanLanguageTag(this.language());
+		const sentences = { unreachable: UNREACHABLE, tooSlow: TOO_SLOW };
+
+		while (true) {
+			const res = await this.post(key, fallbackBody(audio, mimeType, vocab, lang), this.fallbackWaitMs, sentences);
+			if (res.status === 400) {
+				const err = errorOf(res.text);
+				if (!isKeyError(res.status, err) && !isTooLargeError(res.status, err)) {
+					if (vocab.length > 0) {
+						vocab = [];
+						continue;
+					}
+					if (lang !== null) {
+						lang = null;
+						continue;
+					}
+				}
+			}
+			return this.readFallback(res, vocab.length > 0, why);
+		}
+	}
+
+	private post(
+		key: string,
+		body: object,
+		waitMs: number,
+		sentences: { unreachable: string; tooSlow: string },
+	): Promise<HttpResponse> {
 		const request: HttpRequest = {
 			url: this.endpoint,
 			method: "POST",
 			contentType: "application/json",
-			body: JSON.stringify(geminiBody(model, audio, mimeType, terms)),
+			body: JSON.stringify(body),
 			headers: { "x-goog-api-key": key },
 			throw: false,
 		};
-		return send(this.http, request, this.waitMs, { unreachable: UNREACHABLE, tooSlow: TOO_SLOW });
+		return send(this.http, request, waitMs, sentences);
 	}
 
-	private read(res: { status: number; text: string }, model: string, biased: boolean): Transcript {
-		if (res.status !== 200) throw new TranscribeError(failure(res.status, errorOf(res.text), model), res.status);
+	private readFallback(res: HttpResponse, biased: boolean, fallback: string): Transcript {
+		if (res.status !== 200) throw new TranscribeError(failure(res.status, errorOf(res.text), FALLBACK_MODEL), res.status);
 		const body = parseJson(res.text);
 		if (!body) throw new TranscribeError(UNREADABLE, 200);
 		if (body.status !== "completed") throw new TranscribeError(NOT_FINISHED, 200);
 		const text = outputText(body).trim();
 		if (!text) throw new TranscribeError(NO_WORDS, 200);
-		return { text, biased };
+		return { text, biased, fallback };
 	}
-}
-
-/** The text of every model_output step, in order. Polish (src/polish.ts) reads its answer the same way. */
-export function outputText(body: Record<string, unknown>): string {
-	type Part = { type?: unknown; text?: unknown; content?: unknown } | null;
-	const steps: Part[] = Array.isArray(body.steps) ? (body.steps as Part[]) : [];
-	let text = "";
-	for (const step of steps) {
-		if (!step || step.type !== "model_output" || !Array.isArray(step.content)) continue;
-		for (const part of step.content as Part[]) {
-			if (part && part.type === "text" && typeof part.text === "string") text += part.text;
-		}
-	}
-	return text;
 }
 
 interface GoogleError {
@@ -134,12 +238,30 @@ function errorOf(text: string): GoogleError {
 	};
 }
 
+// Google answers a wrong key with 400 INVALID_ARGUMENT "API key not valid", not 401.
+function isKeyError(status: number, err: GoogleError): boolean {
+	return status === 401 || status === 403 || /api key/i.test(err.message);
+}
+
+function isTooLargeError(status: number, err: GoogleError): boolean {
+	return status === 413 || /too large|exceeds|payload size/i.test(err.message);
+}
+
+function flashFailureReason(status: number, err: GoogleError, model: string): string {
+	if (isKeyError(status, err)) return WHY_BAD_KEY;
+	if (status === 429 || err.status === "RESOURCE_EXHAUSTED") return WHY_RATE_LIMITED;
+	if (isTooLargeError(status, err)) return WHY_TOO_LARGE;
+	if (status === 404) return whyUnknownModel(model);
+	if (status === 503) return WHY_OVERLOADED;
+	if (status === 504) return WHY_TOO_SLOW;
+	return whyError(status);
+}
+
 /** A sentence for the user for each way Gemini says no. Never a bare code. */
 function failure(status: number, err: GoogleError, model: string): string {
-	// Google answers a wrong key with 400 INVALID_ARGUMENT "API key not valid", not 401.
-	if (status === 401 || status === 403 || /api key/i.test(err.message)) return BAD_KEY;
+	if (isKeyError(status, err)) return BAD_KEY;
 	if (status === 429 || err.status === "RESOURCE_EXHAUSTED") return RATE_LIMITED;
-	if (status === 413 || /too large|exceeds|payload size/i.test(err.message)) return TOO_LARGE;
+	if (isTooLargeError(status, err)) return TOO_LARGE;
 	if (status === 404) return unknownModel(model);
 	if (status === 503) return OVERLOADED;
 	if (status === 504) return TOO_SLOW;

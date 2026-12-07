@@ -76,6 +76,12 @@ export function setIcon(parent: HTMLElement, name: string): void {
 	);
 }
 
+/** Obsidian's setTooltip: native title in the standalone browser preview. */
+export function setTooltip(el: HTMLElement, tooltip: string): void {
+	el.setAttribute("title", tooltip);
+	el.setAttribute("aria-label", tooltip);
+}
+
 export class App {}
 export class TFile {
 	constructor(public basename: string) {}
