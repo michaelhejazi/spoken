@@ -20,21 +20,21 @@ describe("the link phrases note", () => {
 			"# People and places",
 			"",
 			"- Ridge loop",
-			"1. Quillmate %% inline comment %%",
-			"- [ ] Sales deck",
+			"1. Bramblewick %% inline comment %%",
+			"- [ ] Seed list",
 			"%% across",
 			"Not a phrase",
 			"lines %%",
 		].join("\n");
-		expect(parseLinksNote(note)).toEqual([p("Ridge loop"), p("Quillmate"), p("Sales deck")]);
+		expect(parseLinksNote(note)).toEqual([p("Ridge loop"), p("Bramblewick"), p("Seed list")]);
 	});
 
 	it("a line is Target, or Target | alias, alias; without a pipe, commas separate targets", () => {
-		expect(parseLinksNote("Ridge loop | the loop, ridge trail\nQuillmate, Sales deck\nOnboarding calls|onboarding call")).toEqual([
+		expect(parseLinksNote("Ridge loop | the loop, ridge trail\nBramblewick, Seed list\nKestrel Tarn|the tarn")).toEqual([
 			p("Ridge loop", "the loop", "ridge trail"),
-			p("Quillmate"),
-			p("Sales deck"),
-			p("Onboarding calls", "onboarding call"),
+			p("Bramblewick"),
+			p("Seed list"),
+			p("Kestrel Tarn", "the tarn"),
 		]);
 	});
 
@@ -54,14 +54,14 @@ describe("the link phrases note", () => {
 			create: async () => {},
 		});
 		expect(await readLinksNote(store({}), "Link phrases.md")).toEqual([]);
-		expect(await readLinksNote(store({ "Link phrases.md": "Quillmate" }, true), "Link phrases.md")).toEqual([]);
-		expect(await readLinksNote(store({ "Link phrases.md": "Quillmate" }), "Link phrases.md")).toEqual([p("Quillmate")]);
+		expect(await readLinksNote(store({ "Link phrases.md": "Bramblewick" }, true), "Link phrases.md")).toEqual([]);
+		expect(await readLinksNote(store({ "Link phrases.md": "Bramblewick" }), "Link phrases.md")).toEqual([p("Bramblewick")]);
 	});
 
 	it("a target's aliases include its note's own aliases frontmatter", () => {
-		const aliases: Record<string, string[]> = { Quillmate: ["QM", "the app"] };
-		expect(withNoteAliases([p("Quillmate", "quill"), p("Ridge loop")], (t) => aliases[t] ?? [])).toEqual([
-			p("Quillmate", "quill", "QM", "the app"),
+		const aliases: Record<string, string[]> = { Bramblewick: ["BW", "the village"] };
+		expect(withNoteAliases([p("Bramblewick", "bramble"), p("Ridge loop")], (t) => aliases[t] ?? [])).toEqual([
+			p("Bramblewick", "bramble", "BW", "the village"),
 			p("Ridge loop"),
 		]);
 	});
@@ -74,7 +74,7 @@ describe("linkText: deterministic and conservative", () => {
 
 	it("matching ignores case, but the words keep theirs: [[Target|words as said]] when only case differs", () => {
 		expect(linkText("Walked the RIDGE LOOP today.", [p("Ridge loop")])).toBe("Walked the [[Ridge loop|RIDGE LOOP]] today.");
-		expect(linkText("Booked the onboarding calls.", [p("Onboarding calls")])).toBe("Booked the [[Onboarding calls|onboarding calls]].");
+		expect(linkText("Tended the autumn garden.", [p("Autumn garden")])).toBe("Tended the [[Autumn garden|autumn garden]].");
 	});
 
 	it("an alias said: [[Target|words as said]]", () => {
@@ -87,8 +87,8 @@ describe("linkText: deterministic and conservative", () => {
 	});
 
 	it("a possessive 's or plural s is tolerated and kept outside the brackets", () => {
-		expect(linkText("Quillmate's pricing.", [p("Quillmate")])).toBe("[[Quillmate]]'s pricing.");
-		expect(linkText("Quillmate’s pricing.", [p("Quillmate")])).toBe("[[Quillmate]]’s pricing.");
+		expect(linkText("Bramblewick's bakery.", [p("Bramblewick")])).toBe("[[Bramblewick]]'s bakery.");
+		expect(linkText("Bramblewick’s bakery.", [p("Bramblewick")])).toBe("[[Bramblewick]]’s bakery.");
 		expect(linkText("Two ridges.", [p("Ridge")])).toBe("Two [[Ridge|ridge]]s.");
 		expect(linkText("The loop's end.", [p("Ridge loop", "the loop")])).toBe("[[Ridge loop|The loop]]'s end.");
 	});
@@ -98,9 +98,9 @@ describe("linkText: deterministic and conservative", () => {
 	});
 
 	it("one target's alias never links inside a longer target that matched, even where that one isn't linked again", () => {
-		const phrases = [p("Ridgeway Dental"), p("Ridgeway", "the ridge")];
-		expect(linkText("Ridgeway Dental called. Ridgeway Dental again. Then Ridgeway.", phrases)).toBe(
-			"[[Ridgeway Dental]] called. Ridgeway Dental again. Then [[Ridgeway]].",
+		const phrases = [p("Kestrel Tarn"), p("Kestrel", "the ridge")];
+		expect(linkText("Kestrel Tarn froze. Kestrel Tarn again. Then Kestrel.", phrases)).toBe(
+			"[[Kestrel Tarn]] froze. Kestrel Tarn again. Then [[Kestrel]].",
 		);
 	});
 
@@ -117,22 +117,22 @@ describe("linkText: deterministic and conservative", () => {
 	});
 
 	it("nothing inside backticks, inline or fenced", () => {
-		expect(linkText("Run `quillmate sync` then ```\nquillmate\n``` then Quillmate.", [p("Quillmate")])).toBe(
-			"Run `quillmate sync` then ```\nquillmate\n``` then [[Quillmate]].",
+		expect(linkText("Run `bramblewick map` then ```\nbramblewick\n``` then Bramblewick.", [p("Bramblewick")])).toBe(
+			"Run `bramblewick map` then ```\nbramblewick\n``` then [[Bramblewick]].",
 		);
 	});
 
 	it("nothing inside a URL or a Markdown link", () => {
-		expect(linkText("Go to https://quillmate.example/quillmate or www.quillmate.example, [quillmate](x) then Quillmate.", [p("Quillmate")])).toBe(
-			"Go to https://quillmate.example/quillmate or www.quillmate.example, [quillmate](x) then [[Quillmate]].",
+		expect(linkText("Go to https://bramblewick.example/bramblewick or www.bramblewick.example, [bramblewick](x) then Bramblewick.", [p("Bramblewick")])).toBe(
+			"Go to https://bramblewick.example/bramblewick or www.bramblewick.example, [bramblewick](x) then [[Bramblewick]].",
 		);
 	});
 
 	it("a common word listed on purpose as an alias links once, and only as a whole word", () => {
-		// "deck" is an alias of Sales deck: Decked is another word, and every later deck, decks or sales deck stays as said.
-		const text = "Decked out the deck today; the deck needs a page. Two decks, and the sales deck is done.";
-		expect(linkText(text, [p("Sales deck", "deck")])).toBe(
-			"Decked out the [[Sales deck|deck]] today; the deck needs a page. Two decks, and the sales deck is done.",
+		// "bed" is an alias of Garden bed: Bedded is another word, and every later bed, beds or garden bed stays as said.
+		const text = "Bedded down the bed today; the bed needs mulch. Two beds, and the garden bed is done.";
+		expect(linkText(text, [p("Garden bed", "bed")])).toBe(
+			"Bedded down the [[Garden bed|bed]] today; the bed needs mulch. Two beds, and the garden bed is done.",
 		);
 	});
 
@@ -142,8 +142,8 @@ describe("linkText: deterministic and conservative", () => {
 	});
 
 	it("two targets claiming one alias: the first listed keeps it", () => {
-		expect(linkText("Call the clinic.", [p("Ridgeway Dental", "the clinic"), p("Bay Clinic", "the clinic")])).toBe(
-			"Call [[Ridgeway Dental|the clinic]].",
+		expect(linkText("Walk to the creek.", [p("Alder Creek", "the creek"), p("Moss Creek", "the creek")])).toBe(
+			"Walk to [[Alder Creek|the creek]].",
 		);
 	});
 

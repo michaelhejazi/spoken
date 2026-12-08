@@ -8,7 +8,7 @@ aliases:
 
 # People
 
-- Quillmate
+- Bramblewick
 * Ilka Brannmoor
 + Anaïs
 
@@ -17,7 +17,7 @@ aliases:
 1. Tochal
 2) Darband, Darakeh, Shemiran
 
-## Work
+## Tools
 - [ ] Readwise
 - [x] Obsidian
 

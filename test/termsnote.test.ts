@@ -30,7 +30,7 @@ function memoryStore(files: Record<string, string> = {}): NoteStore & { files: R
 describe("the terms note", () => {
 	it("parses the fixture: frontmatter, headings, comments and blank lines ignored, list markers stripped, commas split", () => {
 		expect(parseTermsNote(fixture)).toEqual([
-			"Quillmate",
+			"Bramblewick",
 			"Ilka Brannmoor",
 			"Anaïs",
 			"Tochal",
@@ -57,24 +57,24 @@ describe("the terms note", () => {
 
 	it("ignores the two explanatory lines a created note starts with", () => {
 		expect(parseTermsNote(NOTE_HEADER)).toEqual([]);
-		expect(parseTermsNote(NOTE_HEADER + "\nQuillmate\n")).toEqual(["Quillmate"]);
+		expect(parseTermsNote(NOTE_HEADER + "\nBramblewick\n")).toEqual(["Bramblewick"]);
 	});
 
 	it("reads CRLF notes, and a note with no frontmatter whose first line is a term", () => {
-		expect(parseTermsNote("Quillmate\r\n- Vecso\r\n")).toEqual(["Quillmate", "Vecso"]);
+		expect(parseTermsNote("Bramblewick\r\n- Vecso\r\n")).toEqual(["Bramblewick", "Vecso"]);
 	});
 
 	it("keeps a line of dashes after the top when there is no closing fence", () => {
-		expect(parseTermsNote("---\nQuillmate")).toEqual(["---", "Quillmate"]);
+		expect(parseTermsNote("---\nBramblewick")).toEqual(["---", "Bramblewick"]);
 	});
 
 	it("is read fresh each time, and is empty when the note is missing", async () => {
 		const store = memoryStore();
 		expect(await readTermsNote(store, DEFAULT_TERMS_PATH)).toEqual([]);
-		store.files[DEFAULT_TERMS_PATH] = "Quillmate";
-		expect(await readTermsNote(store, DEFAULT_TERMS_PATH)).toEqual(["Quillmate"]);
-		store.files[DEFAULT_TERMS_PATH] = "Quillmate\nVecso";
-		expect(await readTermsNote(store, DEFAULT_TERMS_PATH)).toEqual(["Quillmate", "Vecso"]);
+		store.files[DEFAULT_TERMS_PATH] = "Bramblewick";
+		expect(await readTermsNote(store, DEFAULT_TERMS_PATH)).toEqual(["Bramblewick"]);
+		store.files[DEFAULT_TERMS_PATH] = "Bramblewick\nVecso";
+		expect(await readTermsNote(store, DEFAULT_TERMS_PATH)).toEqual(["Bramblewick", "Vecso"]);
 	});
 
 	it("turns the setting into a vault path ending in .md", () => {
@@ -96,23 +96,23 @@ describe("the terms note", () => {
 describe("moving 0.1.x's in-settings terms", () => {
 	it("no note yet: writes the old list into a new note once and drops it from settings", async () => {
 		const store = memoryStore();
-		const settings: { terms?: string } = { terms: "Quillmate\n\n  Vecso \nTochal\n" };
+		const settings: { terms?: string } = { terms: "Bramblewick\n\n  Vecso \nTochal\n" };
 		expect(await moveOldTerms(settings, store, DEFAULT_TERMS_PATH)).toBe("moved into the note");
 		expect(settings.terms).toBeUndefined();
-		expect(store.files[DEFAULT_TERMS_PATH]).toBe(NOTE_HEADER + "\nQuillmate\nVecso\nTochal\n");
-		expect(parseTermsNote(store.files[DEFAULT_TERMS_PATH])).toEqual(["Quillmate", "Vecso", "Tochal"]);
+		expect(store.files[DEFAULT_TERMS_PATH]).toBe(NOTE_HEADER + "\nBramblewick\nVecso\nTochal\n");
+		expect(parseTermsNote(store.files[DEFAULT_TERMS_PATH])).toEqual(["Bramblewick", "Vecso", "Tochal"]);
 
 		// Once: a second load has nothing to move and leaves the note alone.
 		store.files[DEFAULT_TERMS_PATH] += "Darband\n";
 		expect(await moveOldTerms(settings, store, DEFAULT_TERMS_PATH)).toBe("nothing to move");
-		expect(parseTermsNote(store.files[DEFAULT_TERMS_PATH])).toEqual(["Quillmate", "Vecso", "Tochal", "Darband"]);
+		expect(parseTermsNote(store.files[DEFAULT_TERMS_PATH])).toEqual(["Bramblewick", "Vecso", "Tochal", "Darband"]);
 	});
 
 	it("the note exists: touches neither, and the old list stays in settings", async () => {
 		const store = memoryStore({ [DEFAULT_TERMS_PATH]: "Already here\n" });
-		const settings: { terms?: string } = { terms: "Quillmate\nVecso" };
+		const settings: { terms?: string } = { terms: "Bramblewick\nVecso" };
 		expect(await moveOldTerms(settings, store, DEFAULT_TERMS_PATH)).toBe("kept: the note already exists");
-		expect(settings.terms).toBe("Quillmate\nVecso");
+		expect(settings.terms).toBe("Bramblewick\nVecso");
 		expect(store.files[DEFAULT_TERMS_PATH]).toBe("Already here\n");
 	});
 

@@ -47,11 +47,11 @@ If Google can't be reached or says no, the sheet says why and keeps the recordin
 Names and terms you want spelled right go in `Dictation terms.md` (the path is a setting), one per line. It syncs with your vault like any note:
 
 ```markdown
-Quillmate
-Ridgeway Dental
+Bramblewick
+Kestrel Tarn
 Readwise, Obsidian
-- Dr. Okonkwo
-Kubernetes
+- Maren Solberg
+Sourdough
 ```
 
 Headings, blank lines, `%% comments %%`, frontmatter and list markers are ignored, and a line with commas holds several terms. The note is read afresh on every take, the open note's title and headings are added, and every term goes with the recording in the single pass, however many there are. If Spoken falls back to the simpler verbatim transcription, up to 100 terms are sent with it.
@@ -66,13 +66,13 @@ The phrases go in `Link phrases.md`, beside the terms note unless you set anothe
 
 ```markdown
 Ridge loop | the loop, ridge trail
-Quillmate
-Sales deck, Onboarding calls
+Bramblewick
+Autumn garden, Seed list
 ```
 
 After a `|` come the other ways you say it, separated by commas. Without a `|`, commas separate several names, as in the terms note. A note's own `aliases` frontmatter counts too. Headings, blank lines, `%% comments %%`, frontmatter and list markers are ignored, and the note is read afresh on every take. If it's missing, settings says where it would be read from, and **Create** writes it with two comment lines explaining the format.
 
-Spoken puts the links in itself, over the final words from either the main pass or the fallback. No model is asked to, so no link is ever invented. Matching ignores case and goes by whole words: a trailing `'s` or plural `s` still matches and stays outside the brackets. The longest phrase wins, so `Ridgeway Dental` is never split into a link to `Ridgeway`. Nothing is linked inside an existing link, backticks, a Markdown link or a URL.
+Spoken puts the links in itself, over the final words from either the main pass or the fallback. No model is asked to, so no link is ever invented. Matching ignores case and goes by whole words: a trailing `'s` or plural `s` still matches and stays outside the brackets. The longest phrase wins, so `Kestrel Tarn` is never split into a link to `Kestrel`. Nothing is linked inside an existing link, backticks, a Markdown link or a URL.
 
 On the Ready sheet, a small link icon at the right end of the line under the words is lit while links are on for this take. Tap it to see the same words without links, or with them again, instantly. The words show the brackets exactly as they will be inserted.
 

@@ -55,7 +55,7 @@ const gemini = (key = fake.key, model = DEFAULT_MODEL, extra: GeminiOptions = {}
 	});
 
 const NOTE_TERMS = Array.from({ length: 140 }, (_, i) => (i === 61 ? "Vexo" : `Term ${i + 1}`));
-const ALL_TERMS = allTerms(NOTE_TERMS, "Trail notes", ["Calls"]);
+const ALL_TERMS = allTerms(NOTE_TERMS, "Trail notes", ["Garden"]);
 const googleError = (code: number, status: string, message: string) => ({ error: { code, status, message } });
 
 async function failure(p: Promise<unknown>): Promise<TranscribeError> {
@@ -88,7 +88,7 @@ describe("one-pass Gemini Flash requests", () => {
 		expect(req.json.system_instruction).toContain("Vexo");
 		expect(req.json.system_instruction).toContain("Term 140");
 		expect(req.json.system_instruction).toContain("Trail notes");
-		expect(req.json.system_instruction).toContain("Calls");
+		expect(req.json.system_instruction).toContain("Garden");
 	});
 
 	it("reports biased false when there are no terms", async () => {
@@ -219,10 +219,10 @@ describe("ceiling and verbatim fallback", () => {
 
 	it("omits language_codes on fallback when the device language is not a clean BCP-47 tag", async () => {
 		fake.respondNext(500, googleError(500, "INTERNAL", "boom"));
-		await gemini(fake.key, DEFAULT_MODEL, { language: () => "POSIX" }).transcribe(audio, "audio/webm", ["Quillmate"], opts());
+		await gemini(fake.key, DEFAULT_MODEL, { language: () => "POSIX" }).transcribe(audio, "audio/webm", ["Bramblewick"], opts());
 		expect(fake.requests.at(-1)!.json.generation_config.transcription_config).toEqual({
 			mode: "verbatim",
-			custom_vocabulary: ["Quillmate"],
+			custom_vocabulary: ["Bramblewick"],
 		});
 	});
 
@@ -231,7 +231,7 @@ describe("ceiling and verbatim fallback", () => {
 		fake.rejectVocabulary = true;
 		let before = fake.requests.length;
 		fake.respondNext(500, googleError(500, "INTERNAL", "boom"));
-		const first = await gemini().transcribe(audio, "audio/webm", ["Quillmate"], opts());
+		const first = await gemini().transcribe(audio, "audio/webm", ["Bramblewick"], opts());
 		expect(first).toEqual({
 			text: "Fake verbatim transcript of 8 bytes of audio/webm.",
 			biased: false,
@@ -241,7 +241,7 @@ describe("ceiling and verbatim fallback", () => {
 		expect(sent).toHaveLength(3); // 1 Flash + 2 fallback
 		expect(sent[1].json.generation_config.transcription_config).toEqual({
 			mode: "verbatim",
-			custom_vocabulary: ["Quillmate"],
+			custom_vocabulary: ["Bramblewick"],
 			language_codes: ["en-US"],
 		});
 		expect(sent[2].json.generation_config.transcription_config).toEqual({
@@ -254,14 +254,14 @@ describe("ceiling and verbatim fallback", () => {
 		fake.rejectLanguage = true;
 		before = fake.requests.length;
 		fake.respondNext(500, googleError(500, "INTERNAL", "boom"));
-		const second = await gemini().transcribe(audio, "audio/webm", ["Quillmate"], opts());
+		const second = await gemini().transcribe(audio, "audio/webm", ["Bramblewick"], opts());
 		expect(second.biased).toBe(false);
 		expect(second.fallback).toBe(whyError(500));
 		sent = fake.requests.slice(before);
 		expect(sent).toHaveLength(4); // 1 Flash + 3 fallback
 		expect(sent[1].json.generation_config.transcription_config).toEqual({
 			mode: "verbatim",
-			custom_vocabulary: ["Quillmate"],
+			custom_vocabulary: ["Bramblewick"],
 			language_codes: ["en-US"],
 		});
 		expect(sent[2].json.generation_config.transcription_config).toEqual({
@@ -287,7 +287,7 @@ describe("ceiling and verbatim fallback", () => {
 		fake.respondNext(500, googleError(500, "INTERNAL", "flash failed"));
 		fake.respondNext(400, googleError(400, "INVALID_ARGUMENT", "Bad custom_vocabulary."));
 		fake.respondNext(429, googleError(429, "RESOURCE_EXHAUSTED", "Quota exceeded."));
-		const e = await failure(gemini().transcribe(audio, "audio/webm", ["Quillmate"], opts()));
+		const e = await failure(gemini().transcribe(audio, "audio/webm", ["Bramblewick"], opts()));
 		expect(e.message).toBe(RATE_LIMITED);
 		expect(fake.requests.length - before).toBe(3); // 1 Flash + 2 fallback (no 3rd)
 	});
@@ -316,7 +316,7 @@ describe("when both one-pass and fallback fail, each error becomes a sentence", 
 
 	it("a wrong key: Google's 400 'API key not valid' is not retried for vocab/language", async () => {
 		const before = fake.requests.length;
-		const e = await failure(gemini("wrong-key").transcribe(audio, "audio/webm", ["Quillmate"], opts()));
+		const e = await failure(gemini("wrong-key").transcribe(audio, "audio/webm", ["Bramblewick"], opts()));
 		expect(e.message).toBe(BAD_KEY);
 		expect(e.status).toBe(400);
 		expect(fake.requests.length - before).toBe(2); // 1 Flash + 1 fallback, no vocab/lang retries
@@ -342,7 +342,7 @@ describe("when both one-pass and fallback fail, each error becomes a sentence", 
 
 		const before = fake.requests.length;
 		bothFail(400, googleError(400, "INVALID_ARGUMENT", "Request payload size exceeds the limit: 20971520 bytes."));
-		expect((await failure(gemini().transcribe(audio, "audio/webm", ["Quillmate"], opts()))).message).toBe(TOO_LARGE);
+		expect((await failure(gemini().transcribe(audio, "audio/webm", ["Bramblewick"], opts()))).message).toBe(TOO_LARGE);
 		expect(fake.requests.length - before).toBe(2);
 	});
 

@@ -87,7 +87,7 @@ Content-Type: application/json
   "generation_config": {
     "transcription_config": {
       "mode": "verbatim",
-      "custom_vocabulary": ["Quillmate", "Ridgeway Dental"],
+      "custom_vocabulary": ["Bramblewick", "Kestrel Tarn"],
       "language_codes": ["en-US"]
     }
   }
@@ -177,7 +177,7 @@ import {
 } from "./src/gemini-request.ts";
 
 const audio = readFileSync("take.webm"); // Buffer/Uint8Array or ArrayBuffer
-const body = onePassBody(DEFAULT_MODEL, "clean", audio, "audio/webm", ["Quillmate", "Vexo"]);
-const fb = fallbackBody(audio, "audio/webm", ["Quillmate", "Vexo"], "en-US");
+const body = onePassBody(DEFAULT_MODEL, "clean", audio, "audio/webm", ["Bramblewick", "Kestrel Tarn"]);
+const fb = fallbackBody(audio, "audio/webm", ["Bramblewick", "Kestrel Tarn"], "en-US");
 const rejected = guardReply(outputText(responseJson)); // null when accepted
 ```

@@ -94,7 +94,7 @@ function setup(
 	const session = new DictationSession({
 		recorders: mediaRecorderFactory(() => mic.env),
 		transcriber: tx.t,
-		terms: opts.terms ?? (() => ["Quillmate", "Vecso"]),
+		terms: opts.terms ?? (() => ["Bramblewick", "Vecso"]),
 		style: opts.style ?? (() => "clean"),
 		links: opts.links ?? (() => false),
 		linkPhrases: opts.phrases ?? (() => []),
@@ -124,7 +124,7 @@ describe("the sheet's session, through every way out", () => {
 		expect(s.time.running()).toBe(0);
 		expect(s.tx.calls).toHaveLength(1);
 		expect(s.tx.calls[0].mimeType).toBe("audio/webm;codecs=opus");
-		expect(s.tx.calls[0].terms).toEqual(["Quillmate", "Vecso"]);
+		expect(s.tx.calls[0].terms).toEqual(["Bramblewick", "Vecso"]);
 		expect(s.tx.calls[0].options).toEqual({ style: "clean", durationMs: 22_000 });
 		expect(s.session.phase).toEqual({ kind: "cleaning", durationMs: 22_000, terms: 2, style: "clean" });
 
@@ -315,7 +315,7 @@ describe("the sheet's session, through every way out", () => {
 
 describe("switching style on the Ready sheet re-sends the kept recording", () => {
 	it("shows cleaning and re-sends the exact same audio buffer in the chosen style without re-recording", async () => {
-		let note = ["Quillmate", "Vexo"];
+		let note = ["Bramblewick", "Vexo"];
 		const s = setup({ terms: () => note, style: () => "clean" });
 		await s.session.record();
 		s.time.advance(14_000);
@@ -325,7 +325,7 @@ describe("switching style on the Ready sheet re-sends the kept recording", () =>
 		await stopping;
 		expect(s.session.phase).toMatchObject({ kind: "ready", style: "clean", text: "Tell Vexo hello." });
 
-		note = ["Quillmate", "Vexo", "Ilka"];
+		note = ["Bramblewick", "Vexo", "Ilka"];
 		const again = s.session.restyle("rewrite");
 		expect(s.session.phase).toEqual({ kind: "cleaning", durationMs: 14_000, terms: null, style: "rewrite" });
 		await flush();
@@ -333,7 +333,7 @@ describe("switching style on the Ready sheet re-sends the kept recording", () =>
 		expect(s.tx.calls).toHaveLength(2);
 		expect(s.tx.calls[1].audio).toBe(s.tx.calls[0].audio);
 		expect(s.tx.calls[1].mimeType).toBe(s.tx.calls[0].mimeType);
-		expect(s.tx.calls[1].terms).toEqual(["Quillmate", "Vexo", "Ilka"]);
+		expect(s.tx.calls[1].terms).toEqual(["Bramblewick", "Vexo", "Ilka"]);
 		expect(s.tx.calls[1].options).toEqual({ style: "rewrite", durationMs: 14_000 });
 		expect(s.mic.recorders).toHaveLength(1);
 
@@ -437,7 +437,7 @@ describe("the terms are read when the take is sent", () => {
 	});
 
 	it("the first take's cleaning sheet is drawn with that take's count, and so is every take after (issue #1)", async () => {
-		let note = ["Quillmate", "Vecso", "Ridge"];
+		let note = ["Bramblewick", "Vecso", "Ridge"];
 		const s = setup({ terms: async () => note });
 		const counts: Array<number | null> = [];
 		s.session.onChange((p) => p.kind === "cleaning" && counts.push(p.terms));
@@ -449,7 +449,7 @@ describe("the terms are read when the take is sent", () => {
 		s.tx.calls[0].resolve({ text: "One.", biased: true });
 		await flush();
 
-		note = ["Quillmate"];
+		note = ["Bramblewick"];
 		counts.length = 0;
 		await s.session.retake();
 		s.time.advance(5_000);

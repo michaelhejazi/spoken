@@ -11,24 +11,23 @@ import type { Phase, SessionDeps } from "../../src/session";
 import { App, Modal, TFile } from "./obsidian-stub";
 
 const CAP_MS = 5 * 60_000;
-const NOTE = "Trail notes — the one-customer question";
+const NOTE = "Trail notes — Bramblewick and the garden";
 
-const SHORT = "Call the clinic back about the trial before Friday.";
+const SHORT = "Pick up dark rye flour and potting soil before Saturday.";
 const LONG =
-	"Walked the ridge loop before the onboarding call. What I keep coming back to is the one-customer question. " +
-	"Above the tarn the fog lifted all at once, and the valley looked like a postcard.\n\n" +
-	"Second thing: the onboarding call. Every raised bed needs leaf mulch before the first frost. " +
-	"The rosemary by the fence outgrew its pot, and the sage should move closer to the steps. " +
-	"If the answers to those fit on one page, that page is the sales deck.\n\n" +
-	"Last: book the dentist, and check whether the cabin is free the second weekend of November.";
+	"Walked the ridge loop before the rain moved in. Above the tarn the fog lifted all at once, and " +
+	"Bramblewick looked like a tiny postcard down in the valley. The western switchbacks are still muddy after Tuesday, so hiking poles were worth carrying on a short morning loop.\n\n" +
+	"Second thing: the autumn garden. Every raised bed needs a layer of leaf mulch before the first frost, and the rosemary by the fence finally outgrew its pot. " +
+	"I want to plant garlic along the sunny wall, move the sage closer to the kitchen steps, and jot down which tomato varieties ripened early for the seed list.\n\n" +
+	"Last: pick up dark rye flour for the sourdough starter, and read the chapter on winter pruning before Sunday.";
 
 /** A link phrases note: one target with an alias, and the rest as plain names. */
 const PHRASES: Phrase[] = [
 	{ target: "Ridge loop", aliases: [] },
-	{ target: "Quillmate", aliases: [] },
-	{ target: "Onboarding calls", aliases: ["onboarding call"] },
-	{ target: "Sales deck", aliases: [] },
-	{ target: "One-customer question", aliases: [] },
+	{ target: "Bramblewick", aliases: [] },
+	{ target: "Kestrel Tarn", aliases: ["the tarn"] },
+	{ target: "Autumn garden", aliases: [] },
+	{ target: "Seed list", aliases: [] },
 ];
 
 interface State {

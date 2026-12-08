@@ -39,8 +39,8 @@ function fakeEditor(lines: string[], cursor: { line: number; ch: number }) {
 describe("insert at the cursor", () => {
 	it("lands after a word with one space, as one transaction, cursor after the words", () => {
 		const f = fakeEditor(["Walked the ridge loop", ""], { line: 0, ch: 21 });
-		insertAtCursor(f.editor, "before the call.");
-		expect(f.lines[0]).toBe("Walked the ridge loop before the call.");
+		insertAtCursor(f.editor, "before the rain.");
+		expect(f.lines[0]).toBe("Walked the ridge loop before the rain.");
 		expect(f.transactions).toHaveLength(1);
 		expect(f.transactions[0].selection).toEqual({ from: { line: 0, ch: 38 } });
 	});
@@ -52,9 +52,9 @@ describe("insert at the cursor", () => {
 	});
 
 	it("lands after a space with no extra space, mid-line", () => {
-		const f = fakeEditor(["Ask  today."], { line: 0, ch: 4 });
-		insertAtCursor(f.editor, "Quillmate");
-		expect(f.lines[0]).toBe("Ask Quillmate today.");
+		const f = fakeEditor(["Visit  today."], { line: 0, ch: 6 });
+		insertAtCursor(f.editor, "Bramblewick");
+		expect(f.lines[0]).toBe("Visit Bramblewick today.");
 	});
 
 	it("puts the cursor at the end of multi-line words", () => {

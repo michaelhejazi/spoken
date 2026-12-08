@@ -134,10 +134,10 @@ describe("opening the terms note", () => {
 describe("the link phrases note", () => {
 	/** A vault with the phrases note and two notes in the metadata cache, one with aliases. */
 	function vault() {
-		const files = { "Lists/Dictation terms.md": "", "Lists/Link phrases.md": "Quillmate | quill\nRidge loop\nTrail notes\nSales deck" };
+		const files = { "Lists/Dictation terms.md": "", "Lists/Link phrases.md": "Bramblewick | bramble\nRidge loop\nTrail notes\nSeed list" };
 		const { a } = app(files);
 		const notes: Record<string, { path: string; basename: string; aliases?: string[] }> = {
-			quillmate: { path: "Quillmate.md", basename: "Quillmate", aliases: ["QM"] },
+			bramblewick: { path: "Bramblewick.md", basename: "Bramblewick", aliases: ["BW"] },
 			"ridge loop": { path: "Places/Ridge loop.md", basename: "Ridge loop" },
 		};
 		const here = { path: "Daily/Trail notes.md", basename: "Trail notes" };
@@ -154,9 +154,9 @@ describe("the link phrases note", () => {
 		const { plugin, here } = vault();
 		const phrases = await (plugin as unknown as { phrasesFor(f: unknown): Promise<unknown> }).phrasesFor(here);
 		expect(phrases).toEqual([
-			{ target: "Quillmate", aliases: ["quill", "QM"] },
+			{ target: "Bramblewick", aliases: ["bramble", "BW"] },
 			{ target: "Ridge loop", aliases: [] },
-			{ target: "Sales deck", aliases: [] },
+			{ target: "Seed list", aliases: [] },
 		]);
 	});
 
