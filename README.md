@@ -4,9 +4,9 @@ Speak into a note in Obsidian and get clean text at the cursor, on your phone or
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="https://raw.githubusercontent.com/michaelhejazi/spoken/main/docs/images/recording.png" alt="The sheet recording a take, with a timer, a wave, Cancel and Stop" width="100%"><br><sub>Tap, speak</sub></td>
-    <td align="center" width="33%"><img src="https://raw.githubusercontent.com/michaelhejazi/spoken/main/docs/images/cleaning.png" alt="The sheet while Gemini cleans up the take" width="100%"><br><sub>Cleaning up</sub></td>
-    <td align="center" width="33%"><img src="https://raw.githubusercontent.com/michaelhejazi/spoken/main/docs/images/ready.png" alt="The cleaned text, with Discard, Retake and Insert" width="100%"><br><sub>Press Insert</sub></td>
+    <td align="center" width="33%"><img src="https://raw.githubusercontent.com/michaelhejazi/spoken/main/docs/images/recording.png" alt="The sheet recording a take, with a timer, a live wave, the terms count, Stop and Cancel" width="100%"><br><sub>Tap, speak</sub></td>
+    <td align="center" width="33%"><img src="https://raw.githubusercontent.com/michaelhejazi/spoken/main/docs/images/cleaning.png" alt="The sheet transcribing and cleaning a take in one pass, with the style, terms count, a single Transcribe progress bar and Cancel" width="100%"><br><sub>Cleaned in one pass</sub></td>
+    <td align="center" width="33%"><img src="https://raw.githubusercontent.com/michaelhejazi/spoken/main/docs/images/ready.png" alt="The Ready sheet showing cleaned text with wiki-links, the As I said it, Clean and Rewrite style row with Clean lit, the link toggle on, and Insert, Discard and Retake" width="100%"><br><sub>Pick a style, toggle links, Insert</sub></td>
   </tr>
 </table>
 
