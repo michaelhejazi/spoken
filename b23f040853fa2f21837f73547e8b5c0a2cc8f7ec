@@ -1,0 +1,8 @@
+release https://github.com/michaelhejazi/spoken/releases/tag/0.8.0
+asset main.js 48996 bytes
+asset manifest.json 364 bytes
+asset styles.css 12071 bytes
+sha256 a03b279b77dd008a79a3da335e9b90c88e1e81ceb5449c33c93811dc80af2018  main.js
+sha256 b3b626728ce7f263942a86997e58acf115145111bbb1bc513590acf39aaa2d56  manifest.json
+sha256 a3c2f1a574f767cb83ea5490326fd0036bec434002996daaa637fb4f4a79d2c3  styles.css
+attestation https://github.com/michaelhejazi/spoken/attestations/77308125
